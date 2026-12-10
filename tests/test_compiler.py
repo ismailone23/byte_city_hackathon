@@ -167,3 +167,15 @@ def test_canonical_fact_names():
         assert compiler.canonical_fact(variant) == name
     for undefined in ("f.failed_logins_50m", "f.out_count_45m", "f.card_max_30m", "f.card_max_120m"):
         assert compiler.canonical_fact(undefined) == undefined
+
+
+def test_canonical_enum_values():
+    cv = compiler.canonical_value
+    assert cv("event.customer.segment", ["student", "Salaried"]) == ["STUDENT", "SALARIED"]
+    assert cv("event.customer.segment", "expat family") == "EXPAT_FAMILY"
+    assert cv("event.customer.age_band", "60+") == "60+"
+    assert cv("event.rail", ["internal"]) == ["INTERNAL"]
+    assert cv("event.type", ["card payment", "MFS cash-out"]) == ["CARD_TXN", "MFS_CASHOUT"]
+    assert cv("event.memo", ["lottery"]) == ["lottery"]  # open text is never touched
+    assert cv("event.customer.segment", "VIP") == "VIP"  # not an enum value: left as written
+    assert cv("event.customer.segment", 1) == 1

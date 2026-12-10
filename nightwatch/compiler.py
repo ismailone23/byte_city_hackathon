@@ -130,13 +130,58 @@ def canonical_fact(name: str) -> str:
     return name
 
 
+_PLAIN_TYPES = {
+    "login": "LOGIN",
+    "device change": "DEVICE_CHANGE",
+    "sim swap": "SIM_SWAP",
+    "password reset": "PASSWORD_RESET",
+    "beneficiary add": "BENEFICIARY_ADD",
+    "transfer": "TRANSFER",
+    "mfs cash-out": "MFS_CASHOUT",
+    "card payment": "CARD_TXN",
+    "bill payment": "BILL_PAY",
+    "salary credit": "SALARY_CREDIT",
+    "incoming remittance": "REMITTANCE_IN",
+    "analyst verdict": "ANALYST_VERDICT",
+}
+_ENUMS = {
+    "event.customer.segment": ["STUDENT", "SALARIED", "BUSINESS", "ELDERLY", "EXPAT_FAMILY", "GENERAL"],
+    "event.customer.age_band": ["18-25", "26-35", "36-45", "46-59", "60+"],
+    "event.rail": ["NPSB", "BEFTN", "RTGS", "INTERNAL"],
+    "event.entry_mode": ["ONLINE", "POS"],
+    "event.verdict": ["FRAUD", "LEGIT"],
+    "event.type": list(_PLAIN_TYPES.values()) + ["SESSION_START", "SESSION_END", "RULES_UPDATE"],
+}
+_norm = lambda v: re.sub(r"[^a-z0-9+]", "", v.lower())  # noqa: E731
+_ENUM_LOOKUP = {
+    fact: {
+        **{_norm(v): v for v in values},
+        **({_norm(k): v for k, v in _PLAIN_TYPES.items()} if fact == "event.type" else {}),
+    }
+    for fact, values in _ENUMS.items()
+}
+
+
+def canonical_value(fact: str, value):
+    """A published enum value in the wrong case ("student") can never match; use the exact enum."""
+    lookup = _ENUM_LOOKUP.get(fact)
+    if lookup is None:
+        return value
+    if isinstance(value, str):
+        return lookup.get(_norm(value), value)
+    if isinstance(value, list):
+        return [lookup.get(_norm(v), v) if isinstance(v, str) else v for v in value]
+    return value
+
+
 def _canonical(cond):
     for k in ("all", "any"):
         if k in cond:
             return {k: [_canonical(c) for c in cond[k]]}
     if "not" in cond:
         return {"not": _canonical(cond["not"])}
-    return {**cond, "fact": canonical_fact(cond["fact"])}
+    fact = canonical_fact(cond["fact"])
+    return {**cond, "fact": fact, "value": canonical_value(fact, cond.get("value"))}
 
 
 def to_rule(out: dict) -> dict:
