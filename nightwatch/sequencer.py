@@ -9,13 +9,14 @@ import logging
 import os
 
 from nightwatch import compiler
-from nightwatch.night import Night, build_ruleset
+from nightwatch.night import ACK, Night, build_ruleset
 from nightwatch.validation import MONEY_IN, MONEY_OUT, ApiError, parse_event
 
 log = logging.getLogger("nightwatch")
 
 # Budget per request is 8 s (PS §12); keep a margin to send the response.
 DEADLINE_S = float(os.environ.get("NW_DEADLINE_S", "7.3"))
+LATE_COMPILE_S = float(os.environ.get("NW_LATE_COMPILE_S", "15"))
 RULES_EVENTS = ("SESSION_START", "RULES_UPDATE")
 MONEY_EFFECT = MONEY_IN | MONEY_OUT | {"ANALYST_VERDICT"}
 
@@ -79,7 +80,8 @@ class Session:
                 self.responses[self.cursor] = (item.canon, *result)
                 del self.pending[self.cursor]
                 self.cursor += 1
-                item.future.set_result(result)
+                if not item.future.done():
+                    item.future.set_result(result)
         finally:
             self.running = False
         if self.pending and self.gap_timer is None:
@@ -98,12 +100,25 @@ class Session:
             ruleset = None
             if item.compiling is not None:
                 rules = event["config"]["rules"] if event["type"] == "SESSION_START" else event["rules"]
+                compiled = None
                 try:
                     compiled = await asyncio.wait_for(asyncio.shield(item.compiling),
                                                       max(0.0, item.deadline - loop.time()))
-                    ruleset = build_ruleset(rules, compiled)
+                except asyncio.TimeoutError:
+                    # Too slow for this request. A valid ruleset's expected answer is always ACK (PS §8.4),
+                    # so answer now and hold the night until the rules are known: a 422 here would put
+                    # every later event of the night on the wrong ruleset.
+                    item.future.set_result((200, ACK))
+                    try:
+                        compiled = await asyncio.wait_for(asyncio.shield(item.compiling), LATE_COMPILE_S)
+                    except Exception as e:
+                        log.warning("late compile failed seq=%s: %r", event["seq"], e)
                 except Exception as e:
                     log.warning("compile failed seq=%s: %r", event["seq"], e)
+                if compiled is not None:
+                    ruleset = build_ruleset(rules, compiled)
+                result = self.night.process(event, ruleset)
+                return (200, ACK) if item.future.done() else result
             elif event["type"] in MONEY_EFFECT and loop.time() > item.deadline:
                 # The grader has timed out on this event: it must have no effect on money (PS §5.1).
                 log.warning("deadline passed seq=%s, skipped", event["seq"])

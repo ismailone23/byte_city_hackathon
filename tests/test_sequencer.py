@@ -175,3 +175,21 @@ def test_release_gate_concurrent_nights_cold_compile_behind_gap(monkeypatch):
         assert results[0] == (200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []})
         assert all(status == 200 for status, _ in results)
         assert results[-1][1]["balance_after"] == 80000 - 30 * 100
+
+
+def test_late_compile_answers_ack_in_time_and_holds_the_night(monkeypatch):
+    monkeypatch.setattr(sequencer, "DEADLINE_S", 0.3)
+
+    async def slow(text):
+        await asyncio.sleep(0.6)  # longer than the request deadline
+        return BY_TEXT[text]
+
+    monkeypatch.setattr(compiler, "_call", slow)
+
+    async def go(c):
+        return await post(c, session("S-late")), await post(c, of("S-late", EVENTS[2]))
+
+    start, login = run(go)
+    assert start == (200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []})
+    assert registry.sessions["S-late"].night.ruleset["rules"]  # rules applied once compiled
+    assert registry.sessions["S-late"].responses[1][1:] == start
