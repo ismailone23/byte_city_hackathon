@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 
@@ -198,13 +199,14 @@ def test_suspect_judges_current_event_wording_per_clause():
     assert compiler.suspect(excluded, {"fact": "f.payers_60m", "op": "gte", "value": 3}) is None
 
 
-def test_rate_limit_retries_are_bounded_and_quota_is_not_retried(monkeypatch):
+def test_transient_errors_are_retried_bounded_and_quota_is_not(monkeypatch):
     import httpx
-    from openai import RateLimitError
+    from openai import InternalServerError, RateLimitError
 
-    def err(msg):
-        req = httpx.Request("POST", "https://api.openai.com/v1/responses")
-        return RateLimitError(msg, response=httpx.Response(429, request=req), body=None)
+    req = httpx.Request("POST", "https://codex.example/v1/responses")
+
+    def err(cls, status, msg):
+        return cls(msg, response=httpx.Response(status, request=req), body=None)
 
     calls = []
 
@@ -213,21 +215,32 @@ def test_rate_limit_retries_are_bounded_and_quota_is_not_retried(monkeypatch):
             @staticmethod
             async def create(**_):
                 calls.append(1)
-                raise errs.pop(0)
+                e = errs.pop(0)
+                if isinstance(e, Exception):
+                    raise e
+                return e
 
     monkeypatch.setattr(compiler, "_openai", lambda: Fake)
     monkeypatch.setattr(asyncio, "sleep", lambda s: _noop())
 
-    errs = [err("Please try again in 1ms.") for _ in range(5)]
+    errs = [err(RateLimitError, 429, "Please try again in 1ms.") for _ in range(20)]
     with pytest.raises(RateLimitError):
         asyncio.run(compiler._call("t"))
-    assert len(calls) == 3
+    assert len(calls) == compiler.RETRIES
 
     calls.clear()
-    errs = [err("Your organization has reached its configured enforced spend limit.")]
+    errs = [err(RateLimitError, 429, "Your organization has reached its configured enforced spend limit.")]
     with pytest.raises(RateLimitError):
         asyncio.run(compiler._call("t"))
     assert len(calls) == 1
+
+    # an overloaded backend (503) is waited out, then the compile succeeds
+    calls.clear()
+    out = {"when": {"fact": "event.amount", "op": "gt", "value": 1}, "decision": "HOLD", "reason": "NONE"}
+    ok = type("R", (), {"output_text": json.dumps({**out, "freeze": False, "stop": False})})()
+    errs = [err(InternalServerError, 503, "gateway route class is temporarily overloaded")] * 3 + [ok]
+    assert asyncio.run(compiler._call("amount more than 1"))["then"]["decision"] == "HOLD"
+    assert len(calls) == 4
 
 
 async def _noop():

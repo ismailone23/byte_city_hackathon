@@ -7,6 +7,7 @@ the one used from then on, which keeps answers deterministic.
 import asyncio
 import json
 import os
+import random
 import re
 from pathlib import Path
 
@@ -16,7 +17,11 @@ from nightwatch.rules import facts_read
 MODEL = os.environ.get("NW_MODEL", "gpt-5.4-mini")
 EFFORT = os.environ.get("NW_REASONING_EFFORT", "none")
 HEDGE_S = float(os.environ.get("NW_HEDGE_S", "4"))  # a 2nd paid call only for the slow tail
-COMPILE_BUDGET_S = float(os.environ.get("NW_COMPILE_BUDGET_S", "10"))
+COMPILE_BUDGET_S = float(
+    os.environ.get("NW_COMPILE_BUDGET_S", "25")
+)  # payments never wait past their deadline
+MAX_INFLIGHT = int(os.environ.get("NW_MAX_INFLIGHT", "12"))  # the backend 503s on big bursts
+RETRIES = 8
 PROMPT = (Path(__file__).parent / "prompt.md").read_text("utf-8")
 
 OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"]
@@ -201,9 +206,25 @@ def to_rule(out: dict) -> dict:
 
 
 def _transient(err) -> bool:
-    """Only a per-minute rate limit ("... try again in 53ms") clears by waiting; credit and spend-limit
-    429s don't, and retrying them just burns requests."""
-    return "try again in" in str(err)
+    """Errors that clear by waiting: a per-minute rate limit ("... try again in 53ms"), an overloaded
+    or failing backend (5xx), a dropped connection. Credit and spend-limit 429s never clear."""
+    from openai import APIConnectionError, APIStatusError, RateLimitError
+
+    if isinstance(err, RateLimitError):
+        return "try again in" in str(err)
+    return isinstance(err, APIConnectionError) or (isinstance(err, APIStatusError) and err.status_code >= 500)
+
+
+_slots: dict = {}
+
+
+def _slot() -> asyncio.Semaphore:
+    """At most MAX_INFLIGHT calls at the backend at once (one semaphore per event loop)."""
+    loop = asyncio.get_running_loop()
+    if loop not in _slots:
+        _slots.clear()
+        _slots[loop] = asyncio.Semaphore(MAX_INFLIGHT)
+    return _slots[loop]
 
 
 def _retry_after(err) -> float:
@@ -217,27 +238,29 @@ def _retry_after(err) -> float:
 async def _call(text: str) -> dict:
     from openai import RateLimitError
 
-    for attempt in range(3):  # a rate-limit 429 means "wait a moment": at most two waits, growing
+    for attempt in range(RETRIES):
         try:
-            resp = await _openai().responses.create(
-                model=MODEL,
-                instructions=PROMPT,
-                input=f"Rule text:\n{text}",
-                reasoning={"effort": EFFORT},
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": "compiled_rule",
-                        "strict": True,
-                        "schema": SCHEMA,
-                    }
-                },
-            )
+            async with _slot():
+                resp = await _openai().responses.create(
+                    model=MODEL,
+                    instructions=PROMPT,
+                    input=f"Rule text:\n{text}",
+                    reasoning={"effort": EFFORT},
+                    text={
+                        "format": {
+                            "type": "json_schema",
+                            "name": "compiled_rule",
+                            "strict": True,
+                            "schema": SCHEMA,
+                        }
+                    },
+                )
             break
-        except RateLimitError as e:
-            if attempt == 2 or not _transient(e):  # out of credit / spend limit: waiting won't help
+        except Exception as e:
+            if attempt == RETRIES - 1 or not _transient(e):
                 raise
-            await asyncio.sleep(_retry_after(e) * (attempt + 1) + 0.25)
+            backoff = _retry_after(e) if isinstance(e, RateLimitError) else min(3.0, 0.4 * 2**attempt)
+            await asyncio.sleep(backoff * random.uniform(0.75, 1.5))  # jitter spreads a burst out
     rule = to_rule(json.loads(resp.output_text))
     problem = suspect(text, rule["when"])
     if problem:
