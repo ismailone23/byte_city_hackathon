@@ -14,13 +14,17 @@ from pathlib import Path
 from nightwatch.facts import FEATURES
 from nightwatch.rules import facts_read
 
-MODEL = os.environ.get("NW_MODEL", "gpt-5.4-mini")
+MODEL = os.environ.get("NW_MODEL", "gpt-6-luna")  # live bench: 210/210, max 5.6 s under a 90-compile burst
 EFFORT = os.environ.get("NW_REASONING_EFFORT", "none")
-HEDGE_S = float(os.environ.get("NW_HEDGE_S", "4"))  # a 2nd paid call only for the slow tail
+HEDGE_S = float(
+    os.environ.get("NW_HEDGE_S", "2.5")
+)  # accuracy first: a late compile leaves payments on old rules
 COMPILE_BUDGET_S = float(
     os.environ.get("NW_COMPILE_BUDGET_S", "25")
 )  # payments never wait past their deadline
-MAX_INFLIGHT = int(os.environ.get("NW_MAX_INFLIGHT", "12"))  # the backend 503s on big bursts
+# A cap of 12 queued a 5-night burst for ~20 s and scored 70/210 on the live bench (payments ran on
+# default rules meanwhile); 5xx are retried below, so the cap is only a safety valve.
+MAX_INFLIGHT = int(os.environ.get("NW_MAX_INFLIGHT", "200"))
 RETRIES = 8
 PROMPT = (Path(__file__).parent / "prompt.md").read_text("utf-8")
 
