@@ -224,7 +224,7 @@ def test_rate_limit_retries_are_bounded_and_quota_is_not_retried(monkeypatch):
     assert len(calls) == 3
 
     calls.clear()
-    errs = [err("You exceeded your current quota: insufficient_quota")]
+    errs = [err("Your organization has reached its configured enforced spend limit.")]
     with pytest.raises(RateLimitError):
         asyncio.run(compiler._call("t"))
     assert len(calls) == 1

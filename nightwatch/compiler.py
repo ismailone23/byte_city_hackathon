@@ -200,6 +200,12 @@ def to_rule(out: dict) -> dict:
     }
 
 
+def _transient(err) -> bool:
+    """Only a per-minute rate limit ("... try again in 53ms") clears by waiting; credit and spend-limit
+    429s don't, and retrying them just burns requests."""
+    return "try again in" in str(err)
+
+
 def _retry_after(err) -> float:
     """Seconds to wait on a 429: OpenAI says e.g. 'try again in 53ms' or 'in 1.2s'."""
     m = re.search(r"try again in (\d+(?:\.\d+)?)(ms|s)", str(err))
@@ -229,7 +235,7 @@ async def _call(text: str) -> dict:
             )
             break
         except RateLimitError as e:
-            if attempt == 2 or "insufficient_quota" in str(e):  # out of credit: waiting won't help
+            if attempt == 2 or not _transient(e):  # out of credit / spend limit: waiting won't help
                 raise
             await asyncio.sleep(_retry_after(e) * (attempt + 1) + 0.25)
     rule = to_rule(json.loads(resp.output_text))
@@ -305,6 +311,8 @@ async def _compile_text(text: str) -> dict:
                     if t.exception() is None:
                         return t.result()
                     errors.append(t.exception())
+                    if type(t.exception()).__name__ == "RateLimitError" and not _transient(t.exception()):
+                        raise t.exception()  # no credit: more calls can't succeed
             if stage_end != end:
                 calls.add(asyncio.ensure_future(_call(text)))
         fallback = next((e.rule for e in errors if isinstance(e, Suspect)), None)
