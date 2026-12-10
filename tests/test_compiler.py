@@ -113,6 +113,25 @@ def test_suspect_catches_near_duplicate_features():
     assert compiler.suspect("3 or more times in the 50 minutes before", leaf("f.failed_logins_50m")) is None
 
 
+def test_suspect_never_rejects_a_correct_rule_with_several_features():
+    # "including this one" belongs to the first clause only; f.payers_60m (current not counted) is right.
+    text = (
+        "Hold it for the analysts as mule activity when both the total amount of outgoing payments (transfers, "
+        "MFS cash-outs, card payments or bill payments) this account made in the 30 minutes before this event, "
+        "including this one, is more than 100000 Taka, and the number of different accounts that sent transfers "
+        "to this payee in the 60 minutes before this one is 3 or more. Keep checking the rest."
+    )
+    when = {
+        "all": [
+            {"fact": "f.out_sum_30m_inc", "op": "gt", "value": 100000},
+            {"fact": "f.payers_60m", "op": "gte", "value": 3},
+        ]
+    }
+    assert compiler.suspect(text, when) is None
+    # the window check still applies to every feature of the rule
+    assert compiler.suspect(text.replace("60 minutes", "45 minutes"), when)
+
+
 def test_all_suspect_falls_back_to_first_translation(monkeypatch):
     first = compiler.Suspect({"rule": 1}, "why")
     got, took, n = _hedge_run(

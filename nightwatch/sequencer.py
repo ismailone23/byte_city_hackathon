@@ -119,11 +119,8 @@ class Session:
         event = item.event
         rules = event["config"]["rules"] if event["type"] == "SESSION_START" else event["rules"]
         self.late_rules = None  # a newer ruleset replaces one still compiling
-        # Wait no longer than the earliest deadline of anything queued in this night (itself included),
-        # so a slow compile can't eat the budget of the payments behind it.
-        budget = min(p.deadline for p in self.pending.values()) - loop.time() - LATE_MARGIN_S
         try:
-            compiled = await asyncio.wait_for(asyncio.shield(item.compiling), max(0.0, budget))
+            compiled = await asyncio.wait_for(asyncio.shield(item.compiling), self._rules_budget(loop))
         except asyncio.TimeoutError:
             # Too slow for this request. A valid ruleset's expected answer is always ACK (PS §8.4), and a
             # 422 would leave the rest of the night on the wrong rules. So: ACK in time, keep deciding
@@ -137,15 +134,21 @@ class Session:
             return self.night.process(event, None)
         return self.night.process(event, build_ruleset(rules, compiled))
 
+    def _rules_budget(self, loop):
+        """Seconds the night can spend waiting for rules to compile: until just before the earliest
+        deadline queued (PS §12), less one gap timeout for every seq still missing ahead of it (PS §6.2),
+        since the queue waits on each gap in turn after this wait ends."""
+        missing = max(self.pending) - self.cursor + 1 - len(self.pending)
+        earliest = min(p.deadline for p in self.pending.values())
+        return max(0.0, earliest - missing * self.gap_s - LATE_MARGIN_S - loop.time())
+
     async def _await_late_rules(self, item, loop):
-        """Give a late ruleset until just before this event's deadline, then decide in time regardless."""
+        """Give a late ruleset as long as the queue's deadlines allow, then decide in time regardless."""
         if self.late_rules is None:
             return
         task, rules = self.late_rules
         try:
-            compiled = await asyncio.wait_for(
-                asyncio.shield(task), max(0.0, item.deadline - loop.time() - LATE_MARGIN_S)
-            )
+            compiled = await asyncio.wait_for(asyncio.shield(task), self._rules_budget(loop))
         except asyncio.TimeoutError:
             return
         except Exception as e:

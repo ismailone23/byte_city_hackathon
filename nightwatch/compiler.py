@@ -163,13 +163,13 @@ _NOT_CURRENT = re.compile(r"\b(not count\w*|not includ\w*|exclud\w*|without coun
 def suspect(text: str, when: dict) -> str | None:
     """Catch the model's known slip: a near-duplicate feature (wrong window, or wrong about whether the
     current event counts). The desk always says windows in digits (RL §1.7)."""
-    for name in facts_read(when):
-        spec = FEATURES.get(name)
-        if spec is None:
-            continue
+    features = [n for n in facts_read(when) if n in FEATURES]
+    for name in features:
+        spec = FEATURES[name]
         if spec["window"] is not None and not re.search(rf"(?<!\d){spec['window']}(?!\d)", text):
             return f"{name}: window {spec['window']} is not in the text"
-        if name in _TWINS:
+        # The current-event wording can't be tied to one clause, so it only decides a one-feature rule.
+        if name in _TWINS and len(features) == 1:
             says_current = bool(_CURRENT.search(text)) and not _NOT_CURRENT.search(text)
             if spec["cur"] != says_current:
                 return f"{name}: text {'does' if says_current else 'does not'} count the current event"
