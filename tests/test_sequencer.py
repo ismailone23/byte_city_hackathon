@@ -275,3 +275,21 @@ def test_gap_revealed_during_a_late_compile_shortens_the_wait(monkeypatch):
     assert update[0] == 200
     assert payment[0] == 200 and payment[1]["balance_after"] == 79900  # decided and debited, not 503
     assert took < 2.0
+
+
+def test_extra_rail_field_on_a_bill_payment_is_just_data():
+    """An unlisted rail: "INTERNAL" on a BILL_PAY must not trigger internal-transfer logic (was a 500)."""
+    bill = transfer(2, "23:30:00", 700)
+    for k in ("counterparty", "rail", "memo"):
+        bill.pop(k, None)
+    bill.update(type="BILL_PAY", biller_category="ELECTRICITY")
+
+    async def go(c):
+        out = []
+        for sid, extra in (("S-bill", {}), ("S-bill-rail", {"rail": "INTERNAL"})):
+            await post(c, session(sid))
+            out.append(await post(c, of(sid, {**bill, **extra})))
+        return out
+
+    plain, with_rail = run(go)
+    assert plain[0] == 200 and plain == with_rail

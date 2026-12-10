@@ -172,14 +172,27 @@ def test_canonical_fact_names():
 
 def test_canonical_enum_values():
     cv = compiler.canonical_value
-    assert cv("event.customer.segment", ["student", "Salaried"]) == ["STUDENT", "SALARIED"]
+    assert cv("event.customer.segment", ["student", "Salaried"], "in") == ["STUDENT", "SALARIED"]
     assert cv("event.customer.segment", "expat family") == "EXPAT_FAMILY"
     assert cv("event.customer.age_band", "60+") == "60+"
-    assert cv("event.rail", ["internal"]) == ["INTERNAL"]
-    assert cv("event.type", ["card payment", "MFS cash-out"]) == ["CARD_TXN", "MFS_CASHOUT"]
-    assert cv("event.memo", ["lottery"]) == ["lottery"]  # open text is never touched
+    assert cv("event.rail", ["internal"], "not_in") == ["INTERNAL"]
+    assert cv("event.type", ["card payment", "MFS cash-out"], "in") == ["CARD_TXN", "MFS_CASHOUT"]
+    assert cv("event.memo", ["lottery"], "contains_any") == ["lottery"]  # open text is never touched
     assert cv("event.customer.segment", "VIP") == "VIP"  # not an enum value: left as written
     assert cv("event.customer.segment", 1) == 1
+    # punctuation changes meaning: "N-P-S-B" is not the rail NPSB, for exact or substring operators
+    assert cv("event.rail", "N-P-S-B", "eq") == "N-P-S-B"
+    assert cv("event.rail", ["N-P-S-B", "npsb"], "contains_any") == ["N-P-S-B", "npsb"]
+    # a value the rule text quotes is kept exactly, even in the wrong case
+    assert cv("event.customer.segment", "student", "eq", 'segment is exactly "student"') == "student"
+    assert cv("event.customer.segment", "student", "eq", "segment is student") == "STUDENT"
+
+
+def test_quoted_substring_survives_compilation():
+    out = {"when": {"fact": "event.rail", "op": "contains_any", "value": ["N-P-S-B"]}}
+    out |= {"decision": "HOLD", "reason": "NONE", "freeze": False, "stop": False}
+    rule = compiler.to_rule(out, 'If the rail contains "N-P-S-B", hold it.')
+    assert rule["when"]["value"] == ["N-P-S-B"]
 
 
 def test_suspect_judges_current_event_wording_per_clause():

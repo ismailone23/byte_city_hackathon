@@ -91,7 +91,10 @@ class Night:
             actions = [{"type": "FREEZE", "account_id": acct}]
             self.frozen.add(acct)
 
-        internal_to = event["counterparty"]["account_id"] if event.get("rail") == "INTERNAL" else None
+        internal = (
+            event["type"] == "TRANSFER" and event["rail"] == "INTERNAL"
+        )  # an extra rail field elsewhere is just data
+        internal_to = event["counterparty"]["account_id"] if internal else None
         if decision == "APPROVE":
             self.available[acct] -= amount
             if internal_to:

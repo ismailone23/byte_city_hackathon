@@ -161,41 +161,50 @@ _ENUMS = {
     "event.verdict": ["FRAUD", "LEGIT"],
     "event.type": list(_PLAIN_TYPES.values()) + ["SESSION_START", "SESSION_END", "RULES_UPDATE"],
 }
-_norm = lambda v: re.sub(r"[^a-z0-9+]", "", v.lower())  # noqa: E731
 _ENUM_LOOKUP = {
     fact: {
-        **{_norm(v): v for v in values},
-        **({_norm(k): v for k, v in _PLAIN_TYPES.items()} if fact == "event.type" else {}),
+        **{v.lower(): v for v in values},
+        **({k: v for k, v in _PLAIN_TYPES.items()} if fact == "event.type" else {}),
     }
     for fact, values in _ENUMS.items()
 }
+EXACT_OPS = {"eq", "neq", "in", "not_in"}
 
 
-def canonical_value(fact: str, value):
+def _enum(lookup, v, quoted):
+    """Only case and spaces are forgiven ("expat family" -> EXPAT_FAMILY, "card payment" -> CARD_TXN);
+    other punctuation ("N-P-S-B") and any value the text quotes are kept exactly as written."""
+    if not isinstance(v, str) or v in quoted:
+        return v
+    return lookup.get(
+        re.sub(r"\s+", " ", v.strip().lower()), lookup.get(re.sub(r"\s+", "_", v.strip().lower()), v)
+    )
+
+
+def canonical_value(fact: str, value, op: str = "eq", text: str = ""):
     """A published enum value in the wrong case ("student") can never match; use the exact enum."""
     lookup = _ENUM_LOOKUP.get(fact)
-    if lookup is None:
+    if lookup is None or op not in EXACT_OPS:
         return value
-    if isinstance(value, str):
-        return lookup.get(_norm(value), value)
+    quoted = {a or b for a, b in re.findall(r'"([^"]*)"|\'([^\']*)\'', text)}
     if isinstance(value, list):
-        return [lookup.get(_norm(v), v) if isinstance(v, str) else v for v in value]
-    return value
+        return [_enum(lookup, v, quoted) for v in value]
+    return _enum(lookup, value, quoted)
 
 
-def _canonical(cond):
+def _canonical(cond, text=""):
     for k in ("all", "any"):
         if k in cond:
-            return {k: [_canonical(c) for c in cond[k]]}
+            return {k: [_canonical(c, text) for c in cond[k]]}
     if "not" in cond:
-        return {"not": _canonical(cond["not"])}
+        return {"not": _canonical(cond["not"], text)}
     fact = canonical_fact(cond["fact"])
-    return {**cond, "fact": fact, "value": canonical_value(fact, cond.get("value"))}
+    return {**cond, "fact": fact, "value": canonical_value(fact, cond.get("value"), cond.get("op"), text)}
 
 
-def to_rule(out: dict) -> dict:
+def to_rule(out: dict, text: str = "") -> dict:
     _check(out["when"])
-    out = {**out, "when": _canonical(out["when"])}
+    out = {**out, "when": _canonical(out["when"], text)}
     if out["decision"] not in DECISIONS or out["reason"] not in REASONS:
         raise ValueError("bad outcome")
     return {
@@ -265,7 +274,7 @@ async def _call(text: str) -> dict:
                 raise
             backoff = _retry_after(e) if isinstance(e, RateLimitError) else min(3.0, 0.4 * 2**attempt)
             await asyncio.sleep(backoff * random.uniform(0.75, 1.5))  # jitter spreads a burst out
-    rule = to_rule(json.loads(resp.output_text))
+    rule = to_rule(json.loads(resp.output_text), text)
     problem = suspect(text, rule["when"])
     if problem:
         raise Suspect(rule, problem)
