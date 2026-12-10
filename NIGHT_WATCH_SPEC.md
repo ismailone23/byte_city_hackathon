@@ -738,7 +738,7 @@ Known from the spec:
 - No match → `default.decision` and `[default.reason]`.
 - Freeze applies if final decision is DECLINE and **any** matched DECLINE rule has freeze.
 
-**Confirmed by the organizers (Discord, 10 Dec 2026, 20:31):** final decision = the strictest matched decision (DECLINE > HOLD > APPROVE), and `reason_codes` contain reasons **only from matched rules whose decision is the winning decision**, in evaluation order. `matched_rules` lists every matched rule. **Still our assumption:** repeated winning reasons are de-duplicated, and NONE is dropped when another winning reason exists. Duplicates: same `session_id`, `seq` and payload, except `received_at` may differ (also confirmed).
+**Confirmed by the organizers (Discord, 10 Dec 2026, 20:31):** final decision = the strictest matched decision (DECLINE > HOLD > APPROVE), and `reason_codes` contain reasons **only from matched rules whose decision is the winning decision**, in evaluation order. `matched_rules` lists every matched rule. Also confirmed: if there is another reason code, NONE is not included. **Still our assumption:** repeated winning reasons are de-duplicated. Duplicates: same `session_id`, `seq` and payload, except `received_at` may differ (also confirmed).
 
 ---
 

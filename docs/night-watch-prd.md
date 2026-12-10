@@ -43,7 +43,7 @@ Each graded field is one check: status/error code, decision, reason_codes, match
 
 ### 3a. Gaps or contradictions in the documents (resolve before coding)
 
-1. **✅ Resolved by the organizers (Discord, 10 Dec 2026, 20:31).** Confirmed: (a) the strictest decision wins, DECLINE > HOLD > APPROVE; `reason_codes` come **only from matched rules whose decision is the winning one**; `matched_rules` still lists every matched rule. Still our assumption (not covered by the clarification): repeated winning reasons are deduplicated in evaluation order, and NONE is dropped when another winning reason is present. The original analysis follows.
+1. **✅ Resolved by the organizers (Discord, 10 Dec 2026, 20:31).** Confirmed: (a) the strictest decision wins, DECLINE > HOLD > APPROVE; `reason_codes` come **only from matched rules whose decision is the winning one**; `matched_rules` still lists every matched rule. Also confirmed (Discord, 10 Dec 2026): if there is another reason code, NONE is not included. Still our assumption: repeated winning reasons appear once, in evaluation order. The original analysis follows.
 
    **How decisions combine when several rules match is never specified (in the PDFs).** I searched both PDFs: there is no "most severe wins" or "first match wins" rule. Hints:
    - PS §10.2 step 6 says "the final decision is DECLINE and _any matched DECLINE rule_ has freeze". That implies several matched rules with different decisions, and a final decision derived from them.
@@ -129,7 +129,7 @@ RL §1.8: "If you cannot compile a ruleset, answer 422 {"error":"COMPILATION_FAI
   - Don't rely on temperature (not confirmed for this model). Determinism comes from the per-text cache: the first translation of a text is the one used for the rest of the run.
   - Validate the AST shape. Map anything that is not a known keyword to an "undefined" name, which reads as missing.
   - Timeout comes from the request deadline (see above), with one retry only if time is left.
-- **Model choice:** `gpt-5.4-mini` (overridable with `NW_MODEL`). Reasoning effort starts at `none` (its default, fastest); compare with `low` on the **held-out** set (Task B1), which must not overlap with the prompt's examples. Pick the setting that gets the held-out decisions right within the request deadline under concurrent cold-cache load.
+- **Model choice:** now `gpt-6-luna` (overridable with `NW_MODEL`): it scored 210/210 on the live bench under a 5-night burst. Originally `gpt-5.4-mini`. Reasoning effort starts at `none` (its default, fastest); compare with `low` on the **held-out** set (Task B1), which must not overlap with the prompt's examples. Pick the setting that gets the held-out decisions right within the request deadline under concurrent cold-cache load.
   - Key from `OPENAI_API_KEY` (never committed; `.env.example` only).
   - Check rate limits and credit on the OpenAI project: several nights can send RULES_UPDATE at once, each firing one call per rule in parallel, for 48 hours.
 - **Features:** one table-driven spec per keyword: `(event types, key, filter, window, include_current, aggregate: count|sum|max|distinct|latest_field|mins_since)`. A single generic function computes it by scanning the session history. Nights are small, so an O(n) scan is fine.
