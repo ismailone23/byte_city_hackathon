@@ -203,7 +203,6 @@ async def run_night(client, n, nonce, seed):
 async def main(base, nights, seed):
     nonce = "".join(random.Random().choices([" ", "\t"], k=16))  # fresh per run: nothing cached
     async with httpx.AsyncClient(base_url=base, timeout=15) as client:
-        rev = (await client.get("/version")).json()
         t0 = time.monotonic()
         results = await asyncio.gather(*(run_night(client, n, nonce, seed) for n in range(nights)))
         wall = time.monotonic() - t0
@@ -224,7 +223,7 @@ async def main(base, nights, seed):
     )  # full diffs, per night
     allt = [t for _, times, _ in results for t, _ in times]
     print(
-        f"revision {rev.get('revision', '?')[:7]} | {nights} nights x {len(evs[0]['config']['rules']['rules'])} uncached rules | {total} requests in "
+        f"{nights} nights x {len(evs[0]['config']['rules']['rules'])} uncached rules | {total} requests in "
         f"{wall:.1f}s | max latency {max(allt):.2f}s | {total - bad}/{total} match"
     )
     return bad
