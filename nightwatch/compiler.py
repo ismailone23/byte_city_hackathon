@@ -11,7 +11,8 @@ from pathlib import Path
 
 MODEL = os.environ.get("NW_MODEL", "gpt-5.4-mini")
 EFFORT = os.environ.get("NW_REASONING_EFFORT", "none")
-ATTEMPT_TIMEOUT = float(os.environ.get("NW_COMPILE_ATTEMPT_S", "5"))
+HEDGE_S = float(os.environ.get("NW_HEDGE_S", "2.5"))
+COMPILE_BUDGET_S = float(os.environ.get("NW_COMPILE_BUDGET_S", "10"))
 PROMPT = (Path(__file__).parent / "prompt.md").read_text("utf-8")
 
 OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"]
@@ -112,10 +113,29 @@ async def _call(text: str) -> dict:
 
 
 async def _compile_text(text: str) -> dict:
+    """Hedged call: if the first call hasn't succeeded within HEDGE_S (slow, failed or malformed), an
+    identical second call starts and the first success wins. Gives up after COMPILE_BUDGET_S."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + COMPILE_BUDGET_S
+    calls, errors = {asyncio.ensure_future(_call(text))}, []
     try:
-        return await asyncio.wait_for(_call(text), ATTEMPT_TIMEOUT)
-    except Exception:
-        return await asyncio.wait_for(_call(text), ATTEMPT_TIMEOUT)  # one retry
+        for stage_end in (loop.time() + HEDGE_S, end):
+            while calls:
+                done, calls = await asyncio.wait(
+                    calls, timeout=max(0.0, stage_end - loop.time()), return_when=asyncio.FIRST_COMPLETED
+                )
+                if not done:
+                    break
+                for t in done:
+                    if t.exception() is None:
+                        return t.result()
+                    errors.append(t.exception())
+            if stage_end != end:
+                calls.add(asyncio.ensure_future(_call(text)))
+        raise errors[-1] if errors else TimeoutError("compile budget exceeded")
+    finally:
+        for t in calls:
+            t.cancel()
 
 
 def compile_text(text: str) -> asyncio.Task:

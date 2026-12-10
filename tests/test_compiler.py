@@ -49,3 +49,50 @@ def test_start_ruleset_compiles_enabled_rules_once(monkeypatch):
     first, again = asyncio.run(run())
     assert set(first) == {"A", "C"} and first == again
     assert calls == ["t1"]
+
+
+def _hedge_run(monkeypatch, behaviours):
+    """behaviours: per call, (delay seconds, result or exception)."""
+    monkeypatch.setattr(compiler, "HEDGE_S", 0.1)
+    monkeypatch.setattr(compiler, "COMPILE_BUDGET_S", 1.0)
+    calls = []
+
+    async def fake(text):
+        delay, out = behaviours[len(calls)]
+        calls.append(text)
+        await asyncio.sleep(delay)
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+    monkeypatch.setattr(compiler, "_call", fake)
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        try:
+            return await compiler._compile_text("t"), loop.time() - t0, len(calls)
+        except Exception as e:
+            return e, loop.time() - t0, len(calls)
+
+    return asyncio.run(go())
+
+
+def test_hedge_beats_a_slow_first_call(monkeypatch):
+    got, took, n = _hedge_run(monkeypatch, [(5, "slow"), (0.01, "fast")])
+    assert (got, n) == ("fast", 2) and took < 0.3
+
+
+def test_fast_failure_hedges_immediately(monkeypatch):
+    got, took, n = _hedge_run(monkeypatch, [(0.01, ValueError("bad")), (0.01, "ok")])
+    assert (got, n) == ("ok", 2) and took < 0.1
+
+
+def test_first_call_wins_without_hedge(monkeypatch):
+    got, took, n = _hedge_run(monkeypatch, [(0.01, "first"), (0.01, "unused")])
+    assert (got, n) == ("first", 1)
+
+
+def test_gives_up_within_budget(monkeypatch):
+    got, took, n = _hedge_run(monkeypatch, [(5, "x"), (5, "y")])
+    assert isinstance(got, TimeoutError) and took < 1.2
