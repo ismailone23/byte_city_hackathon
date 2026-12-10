@@ -217,8 +217,11 @@ async def main(base, nights, seed):
             f"({len(money)} money events), slowest {slowest[0]:.2f}s ({slowest[1]})"
         )
         for d in diffs[:5]:
-            print("   DIFF seq", d[0], d[1], json.dumps(d[2], ensure_ascii=False)[:400])
+            print("   DIFF seq", d[0], d[1], json.dumps(d[2])[:400])
         bad += len(diffs)
+    Path("bench_diffs.json").write_text(
+        json.dumps([r[0] for r in results], ensure_ascii=False, indent=1), "utf-8"
+    )  # full diffs, per night
     allt = [t for _, times, _ in results for t, _ in times]
     print(
         f"revision {rev.get('revision', '?')[:7]} | {nights} nights x 12 uncached rules | {total} requests in "

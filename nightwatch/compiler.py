@@ -7,7 +7,11 @@ the one used from then on, which keeps answers deterministic.
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
+
+from nightwatch.facts import FEATURES
+from nightwatch.rules import facts_read
 
 MODEL = os.environ.get("NW_MODEL", "gpt-5.4-mini")
 EFFORT = os.environ.get("NW_REASONING_EFFORT", "none")
@@ -109,17 +113,56 @@ async def _call(text: str) -> dict:
         reasoning={"effort": EFFORT},
         text={"format": {"type": "json_schema", "name": "compiled_rule", "strict": True, "schema": SCHEMA}},
     )
-    return to_rule(json.loads(resp.output_text))
+    rule = to_rule(json.loads(resp.output_text))
+    problem = suspect(text, rule["when"])
+    if problem:
+        raise Suspect(rule, problem)
+    return rule
+
+
+class Suspect(ValueError):
+    """A well-formed translation that contradicts the text; kept as a last resort."""
+
+    def __init__(self, rule, why):
+        super().__init__(why)
+        self.rule = rule
+
+
+def _shape(spec):
+    return (spec["types"], spec["key"], spec["window"], spec["agg"], spec["where"])
+
+
+# Features that differ only in whether the current event counts (f.out_sum_30m / f.out_sum_30m_inc, ...).
+_TWINS = {a for a, x in FEATURES.items() for b, y in FEATURES.items() if a != b and _shape(x) == _shape(y)}
+_CURRENT = re.compile(r"\b(including|includes|counting)\b[^.;]{0,40}\bthis\b|\bthis one too\b", re.I)
+_NOT_CURRENT = re.compile(r"\b(not count\w*|not includ\w*|exclud\w*|without count\w*)\b", re.I)
+
+
+def suspect(text: str, when: dict) -> str | None:
+    """Catch the model's known slip: a near-duplicate feature (wrong window, or wrong about whether the
+    current event counts). The desk always says windows in digits (RL §1.7)."""
+    for name in facts_read(when):
+        spec = FEATURES.get(name)
+        if spec is None:
+            continue
+        if spec["window"] is not None and not re.search(rf"(?<!\d){spec['window']}(?!\d)", text):
+            return f"{name}: window {spec['window']} is not in the text"
+        if name in _TWINS:
+            says_current = bool(_CURRENT.search(text)) and not _NOT_CURRENT.search(text)
+            if spec["cur"] != says_current:
+                return f"{name}: text {'does' if says_current else 'does not'} count the current event"
+    return None
 
 
 async def _compile_text(text: str) -> dict:
-    """Hedged call: if the first call hasn't succeeded within HEDGE_S (slow, failed or malformed), an
-    identical second call starts and the first success wins. Gives up after COMPILE_BUDGET_S."""
+    """Hedged calls: whenever no call has succeeded for HEDGE_S (slow, failed, malformed or suspect),
+    another identical call starts, up to three; the first clean success wins. If every call came back
+    suspect, the first suspect translation is used rather than failing. Gives up after COMPILE_BUDGET_S."""
     loop = asyncio.get_running_loop()
     end = loop.time() + COMPILE_BUDGET_S
     calls, errors = {asyncio.ensure_future(_call(text))}, []
     try:
-        for stage_end in (loop.time() + HEDGE_S, end):
+        for stage_end in (loop.time() + HEDGE_S, loop.time() + 2 * HEDGE_S, end):
             while calls:
                 done, calls = await asyncio.wait(
                     calls, timeout=max(0.0, stage_end - loop.time()), return_when=asyncio.FIRST_COMPLETED
@@ -132,6 +175,9 @@ async def _compile_text(text: str) -> dict:
                     errors.append(t.exception())
             if stage_end != end:
                 calls.add(asyncio.ensure_future(_call(text)))
+        fallback = next((e.rule for e in errors if isinstance(e, Suspect)), None)
+        if fallback is not None:
+            return fallback
         raise errors[-1] if errors else TimeoutError("compile budget exceeded")
     finally:
         for t in calls:

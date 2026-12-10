@@ -94,5 +94,35 @@ def test_first_call_wins_without_hedge(monkeypatch):
 
 
 def test_gives_up_within_budget(monkeypatch):
-    got, took, n = _hedge_run(monkeypatch, [(5, "x"), (5, "y")])
+    got, took, n = _hedge_run(monkeypatch, [(5, "x"), (5, "y"), (5, "z")])
     assert isinstance(got, TimeoutError) and took < 1.2
+
+
+def test_suspect_catches_near_duplicate_features():
+    inc = "the total amount ... in the 30 minutes before this event, including this one, is more than 1"
+    exc = "the total amount ... in the 30 minutes before this event is more than 1"
+    leaf = lambda f: {"fact": f, "op": "gt", "value": 1}
+    assert compiler.suspect(inc, leaf("f.out_sum_30m"))
+    assert compiler.suspect(inc, leaf("f.out_sum_30m_inc")) is None
+    assert compiler.suspect(exc, leaf("f.out_sum_30m_inc"))
+    assert (
+        compiler.suspect("the count of payments in the 30 minutes before this one", leaf("f.out_sum_30m"))
+        is None
+    )
+    assert compiler.suspect("more than 3 card payments in the 10 minutes before", leaf("f.card_cnt_5m"))
+    assert compiler.suspect("3 or more times in the 50 minutes before", leaf("f.failed_logins_50m")) is None
+
+
+def test_all_suspect_falls_back_to_first_translation(monkeypatch):
+    first = compiler.Suspect({"rule": 1}, "why")
+    got, took, n = _hedge_run(
+        monkeypatch, [(0.01, first), (0.01, compiler.Suspect({"rule": 2}, "why")), (0.01, ValueError())]
+    )
+    assert (got, n) == ({"rule": 1}, 3)
+
+
+def test_suspect_first_then_clean_wins(monkeypatch):
+    got, took, n = _hedge_run(
+        monkeypatch, [(0.01, compiler.Suspect({"rule": 1}, "why")), (0.01, {"rule": 2})]
+    )
+    assert (got, n) == ({"rule": 2}, 2)
