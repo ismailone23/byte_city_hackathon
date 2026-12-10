@@ -45,10 +45,16 @@ Each graded field is one check: status/error code, decision, reason_codes, match
 1. **🔴 How decisions combine when several rules match is never specified.** I searched both PDFs: there is no "most severe wins" or "first match wins" rule. Hints:
    - PS §10.2 step 6 says "the final decision is DECLINE and *any matched DECLINE rule* has freeze". That implies several matched rules with different decisions, and a final decision derived from them.
    - PS §8.2 says reason_codes come "from the matched rules … order matters".
-   - **Working assumption:** final decision = most severe among matched rules (DECLINE > HOLD > APPROVE). reason_codes = the reasons of matched rules in evaluation order, deduplicated, with NONE dropped unless nothing else is left. If no rule matches: `default.decision` and `[default.reason]`.
-   - Keep this in **one function** so it is a one-line switch. **Ask the organizers** if a Q&A channel exists.
+   - RL §1.2 defines only the evaluation order (priority, then id) and that a matching stop rule ends evaluation. Everything below is **three separate assumptions**, and each one needs its own question to the organizers:
+     - (a) **Final decision** among mixed matches: most severe wins (DECLINE > HOLD > APPROVE).
+     - (b) **Repeated reasons**: deduplicated, keeping evaluation order.
+     - (c) **NONE**: dropped when another reason is present.
+   - If no rule matches: `default.decision` and `[default.reason]`.
+   - Keep (a), (b) and (c) in **one function**. Test it with mixed decisions, repeated reasons, NONE alongside other reasons, and a matching stop rule.
 2. **🟠 The "Participant Guidelines" document is referenced (PS p.4) but is not in `problem_set/`.** It holds the rules of conduct and the submission form, and may set AI-API rules, repo visibility or video requirements. **Get it.** Breaking a conduct rule can disqualify us no matter how well we score.
-3. **Duplicates: compare the whole payload.** PS §6: a duplicate is "same seq, same payload". PS §8.4: `PAYLOAD_MISMATCH` is "a seq you already have arrives with a different payload". `received_at` is part of the payload. **Decision:** compare the whole parsed JSON (ignore key order and whitespace only). Same → replay the stored response. Different in any field → 409 PAYLOAD_MISMATCH.
+3. **Duplicates: compare the whole payload.** PS §6: a duplicate is "same seq, same payload". PS §8.4: `PAYLOAD_MISMATCH` is "a seq you already have arrives with a different payload". `received_at` is a documented field (PS §7.2), so it stays in the comparison.
+   - **Decision:** compare canonical JSON **strings** (`json.dumps(obj, sort_keys=True, separators=(",", ":"))`). **Never compare dicts with `==`**: in Python, `{"a": True} == {"a": 1}` is `True` (verified), which would treat `true` and `1` as the same payload.
+   - **Open question:** PS §7.2 says unlisted fields "may appear on any event. Ignore them." The PDFs don't say whether a duplicate that differs *only* in an unlisted field is a mismatch. Ask the organizers. Until they answer, include every field.
 4. **🟡 A FRAUD verdict on a transfer that was never processed or was given up** cannot tell us the payee. We set confirmed_fraud only when the referenced TRANSFER is in our history. *(Our inference; PS §10.4 is silent on this case.)*
 5. **🟡 The Taka formula misbehaves.** Night 0's `saved_reference` is −22500 because the official rules held a legitimate payment. The score is clamped to [0, 1], and only nights with fraud count (PS §11.1). *(That `night_taka: null` marks a no-fraud night is our inference.)* **Never add our own fraud checks to "save more Taka"**: RL §1.6 says this makes the answers wrong, and the clamp means we cannot beat 1.0 anyway.
 
@@ -57,7 +63,7 @@ Each graded field is one check: status/error code, decision, reason_codes, match
 RL §1.8: "If you cannot compile a ruleset, answer 422 {"error":"COMPILATION_FAILED"}. The event still takes its seq's turn, and a duplicate of it gets the same 422. After a failed SESSION_START the night exists with its config and accounts but no rules: every event that reaches the rule engine gets the ruleset's default. After a failed RULES_UPDATE the previous ruleset stays in force."
 - "Never the expected answer" (PS §8.4) means the grader's rulesets always compile. It is **not** permission to answer ACK on a real failure.
 - **Decision:** on a real failure, answer 422 and apply the rule above to the **whole ruleset**. Never drop a single rule and ACK the rest.
-- Effort goes into not failing: one retry inside the 8 s budget, parallel per-rule calls, and a cache keyed by text.
+- Effort goes into not failing: one retry inside the request's deadline (§4), parallel per-rule calls, and a cache keyed by text.
 
 ### 3c. Silent killers (the code passes a smoke test but loses many checks)
 
@@ -100,47 +106,68 @@ RL §1.8: "If you cannot compile a ruleset, answer 422 {"error":"COMPILATION_FAI
   - Gap timer: while `pending` holds something beyond `cursor` and `cursor` itself is missing for `gap_timeout_ms` (measured from when we became blocked; *the start point is our inference, the docs only say "how long to wait for a missing event"*), mark `cursor` as given up, advance it, and continue.
   - A seq below the cursor that was never processed → 409 STALE_SEQ.
   - A seq below the cursor that was processed → duplicate path.
+- **One deadline per request** (PS §12: "answered within 8 s, including events you hold back").
+  - The 8 s covers the **whole request**: waiting for a gap, waiting behind a queued RULES_UPDATE, compiling, and retries all share it.
+  - Each request gets `deadline = arrival + 7.3 s`. That margin is our choice, to leave time to send the response.
+  - Compile time is capped by the time left, not fixed. The cap is `min(4 s, earliest deadline among queued requests − now − 0.5 s)`, so money events waiting behind a compile still have room.
+  - **Commit rule:** PS §5.1 says a timed-out event "has no effect on your money". So the processor must **not** apply a money effect for an event that is already past its deadline. *(Whether that event still enters the feature history is not stated; our inference is that it doesn't.)*
+  - Use the deadline, not client-disconnect detection, as the signal.
 - **Rule compilation:** use an LLM with JSON output following the RL §1.1 condition grammar.
   - The system prompt holds the full keyword table, the §1.7 conventions, and the Night 0 example, cached with prompt caching.
   - **One call per rule, all in parallel. Cache by exact rule text** (global, across nights, because hidden nights likely reuse texts).
   - Temperature 0.
   - Validate the AST shape. Map anything that is not a known keyword to an "undefined" name, which reads as missing.
-  - Hard timeout about 6 s, with one retry if there is time.
-- **Model choice:** start with the fastest current Claude model (Haiku 5.5). Measure it on our paraphrase test set (see Task 6). Switch to Sonnet 5.5 only if the accuracy is worse. Latency only matters on SESSION_START and RULES_UPDATE, and the cache absorbs repeated texts.
+  - Timeout comes from the request deadline (see above), with one retry only if time is left.
+- **Model choice:** start with the fastest current Claude model (Haiku 5.5). Measure it on the **held-out** test set (Task B1), which must not overlap with the prompt's examples. Switch to Sonnet 5.5 only if the accuracy is worse. Latency only matters on SESSION_START and RULES_UPDATE, and the cache absorbs repeated texts.
   - Confirm current model IDs and structured-output support against the docs at implementation time.
   - The API key must have enough credit and rate-limit headroom for 48 hours of concurrent nights.
 - **Features:** one table-driven spec per keyword: `(event types, key, filter, window, include_current, aggregate: count|sum|max|distinct|latest_field|mins_since)`. A single generic function computes it by scanning the session history. Nights are small, so an O(n) scan is fine.
 
-## 5. Tasks (in order, with time boxes; it is now after 6 PM)
+## 5. Tasks: two tracks, timed to the clock (re-planned at 6:28 PM)
 
-| # | Task | Validate | Box |
-|---|---|---|---|
-| 1 | Skeleton: `/health`, `/decide`, deploy to the host **first** (prove HTTPS and a single instance) | `curl` the public URL | 20m |
-| 2 | Validation (§8.4): envelope, per-type required fields, enums, timestamp regex, strict int/bool, UNKNOWN_SESSION/ACCOUNT | Unit tests for every error code and trap 1/7 | 30m |
-| 3 | Session store, seq buffer, gap timeout, duplicates (stored status+body), PAYLOAD_MISMATCH, STALE_SEQ | Concurrent replay test: shuffled burst of 30, a dropped seq, a late copy | 40m |
-| 4 | Ledger + pipeline steps 1–7, capacity per date-hour, freeze, verdicts, INTERNAL credit | Ledger unit tests (traps 9–13) | 35m |
-| 5 | Facts + features (table-driven) + evaluator (strict types, `contains_any`, missing semantics) using **hand-written ASTs** | Unit tests per feature, especially traps 2–5, 18–23 | 50m |
-| 6 | LLM compiler + cache + parallel calls + 422 on real failure (RL §1.8). Write about 15 paraphrased rules covering every §1.7 convention (types, lists, empty groups, `not`, outcome-first, undefined windows) and check the ASTs | Night 0 rules compile to exactly the §1.7 JSON | 40m |
-| 7 | Replay `Night_Watch_Night_0.json` against the deployed URL, honouring the waves (seq 4 before 3), and diff status plus every graded field | 7/7 deliveries match | 15m |
-| 8 | Freeze: README, `.env.example`, final deploy, submit the form, record the video | Health check from outside, form submitted before 10 PM | 20m |
+There are 212 minutes to the 10:00 PM lock and 195 to the 9:45 PM code freeze. The earlier single-track plan needed 250 minutes, so it **does not fit**. Two people work in parallel; the compiler, the riskiest piece, starts first.
 
-The critical path is 1 → 3 → 4 → 5 → 7. Task 6 can be built in parallel by a second teammate if we have one.
+**First, before 6:45 PM:** get the Participant Guidelines and the submission form. Confirm the video format and whether it's an upload or a link, plus any rules on AI APIs and repo visibility. Send the organizers the open questions from §3a.1 (a)(b)(c) and §3a.3.
+
+| Time | Track A: service | Track B: rules |
+|---|---|---|
+| 6:30–6:50 | A1 Skeleton `/health` + `/decide`, **deploy now**, prove HTTPS and one instance | B1 Compiler prototype. Write a **held-out** set of about 15 rules not used in the prompt, each with a hand-written expected AST **and** boundary decisions (`gte` vs `gt`, include-current features, type naming, `not`, empty lists, undefined windows) |
+| 6:50–7:15 | A2 Validation (PS §8.4), strict int/bool | B1 cont. Run the held-out set, then measure **cold-cache latency with 3–5 nights compiling at once**. Pick the model on that evidence |
+| 7:15–7:55 | A3 Sequencer, gap timeout, **per-request deadline + commit rule**, duplicates (canonical JSON strings), STALE_SEQ | B2 Features (table-driven) + evaluator with strict types |
+| 7:55–8:25 | A4 Ledger + pipeline steps 1–7, capacity, freeze, verdicts | B3 Combination function (§3a.1) + its tests; compiler cache + 422 path |
+| 8:25–8:45 | Merge both tracks and deploy | ← |
+| 8:45–9:15 | **Release gate** (below) | ← |
+| 9:15–9:30 | Fix buffer | ← |
+| 9:30 | **Code freeze.** Final deploy, outside health check | |
+| 9:30–9:45 | Record the explanation video, upload it, **check the link opens** | |
+| 9:45–9:55 | Submit the form (base URL, repo, video) | |
+
+**Release gate.** Night 0 alone is not enough: its rules are in the prompt, and it has no rush or gap pressure. Required:
+1. The Night 0 replay matches 7/7 deliveries.
+2. The held-out compiler set passes.
+3. A deployed test with **several concurrent nights**.
+4. A **cold-cache RULES_UPDATE stuck behind a missing seq while money events queue behind it**: every response arrives in under 8 s, and no money is applied past a deadline.
+5. A duplicate with `true` vs `1` gets 409.
+
+**If you are working solo:** keep the same order (A1 → B1 → A2 → A3 → B2 → A4 → B3) and cut the fix buffer. Don't cut the release gate or the video.
 
 ## 6. Risks
 
 | Risk | Likelihood | Mitigation |
 |---|---|---|
-| Wrong combination semantics (3a.1) | Med | Isolate in one function and ask the organizers |
-| LLM mistranslation (`gte` vs `gt`, include-current features, type naming) | Med | Strong prompt with the keyword table, a paraphrase test set, AST validation, temperature 0 |
+| Wrong combination semantics (3a.1 a/b/c) | Med | Isolate in one function, test each case, and ask the organizers three separate questions |
+| A request goes past 8 s (gap wait + queued compile + retry) | **High** | One deadline per request, compile capped by time left, no money commit past the deadline, gate test 4 |
+| LLM mistranslation (`gte` vs `gt`, include-current features, type naming) | Med | Held-out set with expected ASTs and boundary decisions, started first (B1). Shape validation alone can't catch a well-formed `gt` that should be `gte` |
 | LLM slow or down during the 48 h window | Low-Med | Per-text cache, parallel per-rule calls, one retry inside 8 s, then 422 per RL §1.8, enough credits |
 | Host restarts or scales out | Med on free tiers | One always-on instance, pinned to a single worker |
-| Running out of time | High | Deploy first, keep the critical path, skip everything optional |
+| Running out of time | High | Two tracks timed to the clock, deploy first, compiler first, video before submit |
 
 ## 7. Explicitly skipped
 
 Frontend, database or persistence, LLM-written explanations, our own fraud heuristics, metrics. None of these are graded, and some would cost marks.
 
 ## Acceptance
+- [ ] Release gate (§5) passes, all 5 items, on the deployed URL
 - [ ] Night 0 replay matches all 7 deliveries (status + graded fields)
 - [ ] All trap tests in §3c pass
 - [ ] Deployed, single instance, `/health` OK from outside
