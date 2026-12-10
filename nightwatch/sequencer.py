@@ -120,7 +120,7 @@ class Session:
         rules = event["config"]["rules"] if event["type"] == "SESSION_START" else event["rules"]
         self.late_rules = None  # a newer ruleset replaces one still compiling
         try:
-            compiled = await asyncio.wait_for(asyncio.shield(item.compiling), self._rules_budget(loop))
+            compiled = await self._wait_rules(item.compiling, loop)
         except asyncio.TimeoutError:
             # Too slow for this request. A valid ruleset's expected answer is always ACK (PS §8.4), and a
             # 422 would leave the rest of the night on the wrong rules. So: ACK in time, keep deciding
@@ -133,6 +133,16 @@ class Session:
             log.warning("compile failed seq=%s: %r", event["seq"], e)
             return self.night.process(event, None)
         return self.night.process(event, build_ruleset(rules, compiled))
+
+    async def _wait_rules(self, task, loop):
+        """Wait for a compile while the queue's budget lasts. The budget is re-read every 50 ms, because
+        events arriving meanwhile (a new deadline, a newly revealed gap) can shrink it."""
+        while not task.done():
+            budget = self._rules_budget(loop)
+            if budget <= 0:
+                raise asyncio.TimeoutError
+            await asyncio.wait({task}, timeout=min(budget, 0.05))
+        return task.result()
 
     def _rules_budget(self, loop):
         """Seconds the night can spend waiting for rules to compile: until just before the earliest
@@ -148,7 +158,7 @@ class Session:
             return
         task, rules = self.late_rules
         try:
-            compiled = await asyncio.wait_for(asyncio.shield(task), self._rules_budget(loop))
+            compiled = await self._wait_rules(task, loop)
         except asyncio.TimeoutError:
             return
         except Exception as e:

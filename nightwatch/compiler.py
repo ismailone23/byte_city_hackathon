@@ -211,7 +211,7 @@ def _retry_after(err) -> float:
 async def _call(text: str) -> dict:
     from openai import RateLimitError
 
-    while True:  # a 429 is "wait a moment", not a failure; the caller's budget bounds the loop
+    for attempt in range(3):  # a rate-limit 429 means "wait a moment": at most two waits, growing
         try:
             resp = await _openai().responses.create(
                 model=MODEL,
@@ -229,7 +229,9 @@ async def _call(text: str) -> dict:
             )
             break
         except RateLimitError as e:
-            await asyncio.sleep(_retry_after(e))
+            if attempt == 2 or "insufficient_quota" in str(e):  # out of credit: waiting won't help
+                raise
+            await asyncio.sleep(_retry_after(e) * (attempt + 1) + 0.25)
     rule = to_rule(json.loads(resp.output_text))
     problem = suspect(text, rule["when"])
     if problem:
@@ -255,19 +257,32 @@ _CURRENT = re.compile(r"\b(including|includes|counting)\b[^.;]{0,40}\bthis\b|\bt
 _NOT_CURRENT = re.compile(r"\b(not count\w*|not includ\w*|exclud\w*|without count\w*)\b", re.I)
 
 
+_CLAUSE_END = re.compile(r"\.(?:\s|$)|;|, and |, or | and the | or the | and this | and it ")
+
+
+def _clauses_with_window(text: str, window: int) -> list[str]:
+    """The stretch of text from each mention of the window to the end of that clause."""
+    out = []
+    for m in re.finditer(rf"(?<!\d){window}(?!\d)", text):
+        rest = text[m.start() :]
+        end = _CLAUSE_END.search(rest)
+        out.append(rest[: end.start()] if end else rest)
+    return out
+
+
 def suspect(text: str, when: dict) -> str | None:
-    """Catch the model's known slip: a near-duplicate feature (wrong window, or wrong about whether the
-    current event counts). The desk always says windows in digits (RL §1.7)."""
-    features = [n for n in facts_read(when) if n in FEATURES]
-    for name in features:
+    """Catch the model's known slips: a near-duplicate feature with the wrong window, or a twin that is
+    wrong about whether the current event counts. The desk always says windows in digits (RL §1.7), so
+    the current-event wording is judged in the clause that names the feature's window."""
+    for name in (n for n in facts_read(when) if n in FEATURES):
         spec = FEATURES[name]
         if spec["window"] is not None and not re.search(rf"(?<!\d){spec['window']}(?!\d)", text):
             return f"{name}: window {spec['window']} is not in the text"
-        # The current-event wording can't be tied to one clause, so it only decides a one-feature rule.
-        if name in _TWINS and len(features) == 1:
-            says_current = bool(_CURRENT.search(text)) and not _NOT_CURRENT.search(text)
-            if spec["cur"] != says_current:
-                return f"{name}: text {'does' if says_current else 'does not'} count the current event"
+        if name in _TWINS:
+            clauses = _clauses_with_window(text, spec["window"])
+            says = {bool(_CURRENT.search(c)) and not _NOT_CURRENT.search(c) for c in clauses}
+            if len(says) == 1 and spec["cur"] != (current := says.pop()):  # clauses disagree: no verdict
+                return f"{name}: the text says the current event {'counts' if current else 'does not count'}"
     return None
 
 

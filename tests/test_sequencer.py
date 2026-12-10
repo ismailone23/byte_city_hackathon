@@ -243,3 +243,34 @@ def test_late_session_start_uses_default_until_compiled(monkeypatch):
 
     start, pay = run(go)
     assert start[0] == 200 and pay[0] == 200 and pay[1]["matched_rules"] == []
+
+
+def test_gap_revealed_during_a_late_compile_shortens_the_wait(monkeypatch):
+    """Teammate's repro: slow RULES_UPDATE at seq 2, seq 3 never sent, payment seq 4 arrives 50 ms into the
+    compile. The compile wait must shrink to leave room for seq 3's gap timeout."""
+    monkeypatch.setattr(sequencer, "DEADLINE_S", 2.0)
+    monkeypatch.setattr(sequencer, "LATE_MARGIN_S", 0.2)
+    BY_TEXT["slow text"] = HOLD_ALL_COMPILED["H"]
+    slow_rules = {**HOLD_ALL, "rules": [{**HOLD_ALL["rules"][0], "text": "slow text"}]}
+
+    async def call(text):
+        await asyncio.sleep(5 if text == "slow text" else 0.01)
+        return BY_TEXT[text]
+
+    monkeypatch.setattr(compiler, "_call", call)
+
+    async def go(c):
+        loop = asyncio.get_running_loop()
+        await post(c, session("S-gap-late", gap_ms=800))
+        update = asyncio.ensure_future(
+            post(c, {**of("S-gap-late", EVENTS[5]), "seq": 2, "rules": slow_rules})
+        )
+        await asyncio.sleep(0.05)
+        t0 = loop.time()
+        payment = await post(c, of("S-gap-late", transfer(4, "23:30:00", 100)))
+        return await update, payment, loop.time() - t0
+
+    update, payment, took = run(go)
+    assert update[0] == 200
+    assert payment[0] == 200 and payment[1]["balance_after"] == 79900  # decided and debited, not 503
+    assert took < 2.0

@@ -179,3 +179,56 @@ def test_canonical_enum_values():
     assert cv("event.memo", ["lottery"]) == ["lottery"]  # open text is never touched
     assert cv("event.customer.segment", "VIP") == "VIP"  # not an enum value: left as written
     assert cv("event.customer.segment", 1) == 1
+
+
+def test_suspect_judges_current_event_wording_per_clause():
+    text = (
+        "Hold it for the analysts as mule activity when both the total amount of outgoing payments (transfers, "
+        "MFS cash-outs, card payments or bill payments) this account made in the 30 minutes before this event, "
+        "including this one, is more than 100000 Taka, and the number of different accounts that sent transfers "
+        "to this payee in the 60 minutes before this one is 3 or more. Keep checking the rest."
+    )
+    both = lambda a, b: {"all": [{"fact": a, "op": "gt", "value": 1}, {"fact": b, "op": "gte", "value": 3}]}
+    assert compiler.suspect(text, both("f.out_sum_30m_inc", "f.payers_60m")) is None
+    # counting the current payer where the rule excludes it (can turn a HOLD into an APPROVE)
+    assert compiler.suspect(text, both("f.out_sum_30m_inc", "f.senders_to_cp_60m"))
+    assert compiler.suspect(text, both("f.out_sum_30m", "f.payers_60m"))
+    excluded = "3 or more different accounts sent transfers to this payee in the 60 minutes before this event, not counting this transfer"
+    assert compiler.suspect(excluded, {"fact": "f.senders_to_cp_60m", "op": "gte", "value": 3})
+    assert compiler.suspect(excluded, {"fact": "f.payers_60m", "op": "gte", "value": 3}) is None
+
+
+def test_rate_limit_retries_are_bounded_and_quota_is_not_retried(monkeypatch):
+    import httpx
+    from openai import RateLimitError
+
+    def err(msg):
+        req = httpx.Request("POST", "https://api.openai.com/v1/responses")
+        return RateLimitError(msg, response=httpx.Response(429, request=req), body=None)
+
+    calls = []
+
+    class Fake:
+        class responses:
+            @staticmethod
+            async def create(**_):
+                calls.append(1)
+                raise errs.pop(0)
+
+    monkeypatch.setattr(compiler, "_openai", lambda: Fake)
+    monkeypatch.setattr(asyncio, "sleep", lambda s: _noop())
+
+    errs = [err("Please try again in 1ms.") for _ in range(5)]
+    with pytest.raises(RateLimitError):
+        asyncio.run(compiler._call("t"))
+    assert len(calls) == 3
+
+    calls.clear()
+    errs = [err("You exceeded your current quota: insufficient_quota")]
+    with pytest.raises(RateLimitError):
+        asyncio.run(compiler._call("t"))
+    assert len(calls) == 1
+
+
+async def _noop():
+    return None
