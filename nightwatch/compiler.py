@@ -90,8 +90,58 @@ def _check(cond):
         raise ValueError(f"bad leaf {cond}")
 
 
+# Spelling variants of count features, by window. The English for "failed logins in the 25 minutes
+# before" can only mean f.failed_25m, so a variant name is renamed; a window with no keyword (50) is
+# left alone and reads as missing, as the desk intends.
+_FAMILIES = [
+    (
+        r"f\.(?:out_count|out_cnt)_(\d+)m",
+        {
+            10: "f.out_count_10m",
+            15: "f.out_count_15m",
+            20: "f.out_count_20m",
+            25: "f.out_count_25m",
+            30: "f.out_count_30m",
+            60: "f.out_cnt_60m",
+        },
+    ),
+    (
+        r"f\.(?:failed_logins|failed)_(\d+)m",
+        {
+            20: "f.failed_logins_20m",
+            25: "f.failed_25m",
+            30: "f.failed_logins_30m",
+            45: "f.failed_logins_45m",
+            60: "f.failed_logins_60m",
+        },
+    ),
+    (
+        r"f\.card(?:_cnt|_count|_txn)?_(\d+)m",
+        {5: "f.card_cnt_5m", 10: "f.card_count_10m", 15: "f.card_txn_15m", 30: "f.card_30m"},
+    ),
+]
+
+
+def canonical_fact(name: str) -> str:
+    for pattern, by_window in _FAMILIES:
+        m = re.fullmatch(pattern, name)
+        if m and int(m.group(1)) in by_window:
+            return by_window[int(m.group(1))]
+    return name
+
+
+def _canonical(cond):
+    for k in ("all", "any"):
+        if k in cond:
+            return {k: [_canonical(c) for c in cond[k]]}
+    if "not" in cond:
+        return {"not": _canonical(cond["not"])}
+    return {**cond, "fact": canonical_fact(cond["fact"])}
+
+
 def to_rule(out: dict) -> dict:
     _check(out["when"])
+    out = {**out, "when": _canonical(out["when"])}
     if out["decision"] not in DECISIONS or out["reason"] not in REASONS:
         raise ValueError("bad outcome")
     return {

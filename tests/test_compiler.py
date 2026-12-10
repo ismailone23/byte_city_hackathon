@@ -152,3 +152,18 @@ def test_retry_after_parses_openai_hint():
     assert compiler._retry_after("Please try again in 1.2s.") == pytest.approx(1.25)
     assert compiler._retry_after("Please try again in 30s.") == 2.0
     assert compiler._retry_after("no hint") == 0.5
+
+
+def test_canonical_fact_names():
+    for variant, name in [
+        ("f.out_count_60m", "f.out_cnt_60m"),
+        ("f.out_cnt_10m", "f.out_count_10m"),
+        ("f.failed_logins_25m", "f.failed_25m"),
+        ("f.failed_45m", "f.failed_logins_45m"),
+        ("f.card_count_5m", "f.card_cnt_5m"),
+        ("f.card_cnt_15m", "f.card_txn_15m"),
+        ("f.card_count_30m", "f.card_30m"),
+    ]:
+        assert compiler.canonical_fact(variant) == name
+    for undefined in ("f.failed_logins_50m", "f.out_count_45m", "f.card_max_30m", "f.card_max_120m"):
+        assert compiler.canonical_fact(undefined) == undefined
