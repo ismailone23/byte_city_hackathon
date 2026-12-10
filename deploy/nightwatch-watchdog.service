@@ -1,0 +1,7 @@
+[Unit]
+Description=Night Watch health watchdog
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/srv/nightwatch/repo/deploy/watchdog.sh
