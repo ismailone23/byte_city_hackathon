@@ -43,7 +43,9 @@ Each graded field is one check: status/error code, decision, reason_codes, match
 
 ### 3a. Gaps or contradictions in the documents (resolve before coding)
 
-1. **🔴 How decisions combine when several rules match is never specified.** I searched both PDFs: there is no "most severe wins" or "first match wins" rule. Hints:
+1. **✅ Resolved by the organizers (Discord, 10 Dec 2026, 20:31).** Confirmed: (a) the strictest decision wins, DECLINE > HOLD > APPROVE; `reason_codes` come **only from matched rules whose decision is the winning one**; `matched_rules` still lists every matched rule. Still our assumption (not covered by the clarification): repeated winning reasons are deduplicated in evaluation order, and NONE is dropped when another winning reason is present. The original analysis follows.
+
+   **How decisions combine when several rules match is never specified (in the PDFs).** I searched both PDFs: there is no "most severe wins" or "first match wins" rule. Hints:
    - PS §10.2 step 6 says "the final decision is DECLINE and _any matched DECLINE rule_ has freeze". That implies several matched rules with different decisions, and a final decision derived from them.
    - PS §8.2 says reason_codes come "from the matched rules … order matters".
    - RL §1.2 defines only the evaluation order (priority, then id) and that a matching stop rule ends evaluation. Everything below is **three separate assumptions**, and each one needs its own question to the organizers:
@@ -52,10 +54,14 @@ Each graded field is one check: status/error code, decision, reason_codes, match
      - (c) **NONE**: dropped when another reason is present.
    - If no rule matches: `default.decision` and `[default.reason]`.
    - Keep (a), (b) and (c) in **one function**. Test it with mixed decisions, repeated reasons, NONE alongside other reasons, and a matching stop rule.
+
 2. **🟠 The "Participant Guidelines" document is referenced (PS p.4) but is not in `problem_set/`.** It holds the rules of conduct and the submission form, and may set AI-API rules, repo visibility or video requirements. **Get it.** Breaking a conduct rule can disqualify us no matter how well we score.
-3. **Duplicates: compare the whole payload.** PS §6: a duplicate is "same seq, same payload". PS §8.4: `PAYLOAD_MISMATCH` is "a seq you already have arrives with a different payload". `received_at` is a documented field (PS §7.2), so it stays in the comparison.
+3. **✅ Resolved by the organizers (Discord, 10 Dec 2026):** "A duplicate has the same session_id, seq, and payload, except that received_at may differ." We compare canonical JSON of everything except top-level `received_at`. Still our assumption: a difference in any other field, including an unlisted extra field, is a `PAYLOAD_MISMATCH`. The original analysis follows.
+
+   **Duplicates: compare the whole payload.** PS §6: a duplicate is "same seq, same payload". PS §8.4: `PAYLOAD_MISMATCH` is "a seq you already have arrives with a different payload". `received_at` is a documented field (PS §7.2), so it stays in the comparison.
    - **Decision:** compare canonical JSON **strings** (`json.dumps(obj, sort_keys=True, separators=(",", ":"))`). **Never compare dicts with `==`**: in Python, `{"a": True} == {"a": 1}` is `True` (verified), which would treat `true` and `1` as the same payload.
    - **Open question:** PS §7.2 says unlisted fields "may appear on any event. Ignore them." The PDFs don't say whether a duplicate that differs _only_ in an unlisted field is a mismatch. Ask the organizers. Until they answer, include every field.
+
 4. **🟡 A FRAUD verdict on a transfer that was never processed or was given up** cannot tell us the payee. We set confirmed_fraud only when the referenced TRANSFER is in our history. _(Our inference; PS §10.4 is silent on this case.)_
 5. **🟡 The Taka formula misbehaves.** Night 0's `saved_reference` is −22500 because the official rules held a legitimate payment. The score is clamped to [0, 1], and only nights with fraud count (PS §11.1). _(That `night_taka: null` marks a no-fraud night is our inference.)_ **Never add our own fraud checks to "save more Taka"**: RL §1.6 says this makes the answers wrong, and the clamp means we cannot beat 1.0 anyway.
 
