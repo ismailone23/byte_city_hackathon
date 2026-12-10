@@ -7,7 +7,7 @@ import pytest
 
 from nightwatch import compiler, sequencer
 from nightwatch.app import app, registry
-from tests.test_night import NIGHT0_COMPILED, transfer
+from tests.test_night import HOLD_ALL, HOLD_ALL_COMPILED, NIGHT0_COMPILED, transfer
 from tests.test_validation import EVENTS, NIGHT0
 
 BY_TEXT = {}
@@ -187,19 +187,59 @@ def test_release_gate_concurrent_nights_cold_compile_behind_gap(monkeypatch):
         assert results[-1][1]["balance_after"] == 80000 - 30 * 100
 
 
-def test_late_compile_answers_ack_in_time_and_holds_the_night(monkeypatch):
+def test_late_rules_update_never_costs_queued_payments(monkeypatch):
+    """A RULES_UPDATE whose compile outlives its deadline is ACKed in time. Payments queued behind it
+    get timely decisions on the rules in force; once compiled, the new rules apply."""
+    monkeypatch.setattr(sequencer, "DEADLINE_S", 1.0)
+    monkeypatch.setattr(sequencer, "LATE_MARGIN_S", 0.2)
+    hold_all = {**HOLD_ALL, "version": "late", "rules": [{**HOLD_ALL["rules"][0], "text": "late text"}]}
+    BY_TEXT["late text"] = HOLD_ALL_COMPILED["H"]
+
+    async def call(text):
+        await asyncio.sleep(2.5 if text == "late text" else 0.01)  # longer than two payment deadlines
+        return BY_TEXT[text]
+
+    monkeypatch.setattr(compiler, "_call", call)
+
+    async def go(c):
+        loop = asyncio.get_running_loop()
+        await post(c, session("S-late"))
+        update = {**of("S-late", EVENTS[5]), "seq": 2, "rules": hold_all}
+        t0 = loop.time()
+        burst = [post(c, update)] + [post(c, of("S-late", transfer(s, f"23:1{s}:00", 100))) for s in (3, 4)]
+        first = await asyncio.gather(*burst)
+        took = loop.time() - t0
+        await asyncio.sleep(2.0)  # compile finishes
+        after = await post(c, of("S-late", transfer(5, "23:15:00", 100)))
+        dup = await post(c, update)
+        return first, took, after, dup
+
+    (update, p3, p4), took, after, dup = run(go)
+    assert (
+        update
+        == dup
+        == (200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []})
+    )
+    assert took < 1.0 + 0.1  # every request answered inside its own deadline
+    assert p3[0] == p4[0] == 200  # not 503: decided in time on the previous rules (Night 0 R-1)
+    assert (p3[1]["decision"], p4[1]["balance_after"]) == ("APPROVE", 79800)
+    assert (after[1]["decision"], after[1]["matched_rules"]) == ("HOLD", ["H"])  # new rules in force
+
+
+def test_late_session_start_uses_default_until_compiled(monkeypatch):
     monkeypatch.setattr(sequencer, "DEADLINE_S", 0.3)
+    monkeypatch.setattr(sequencer, "LATE_MARGIN_S", 0.1)
 
     async def slow(text):
-        await asyncio.sleep(0.6)  # longer than the request deadline
+        await asyncio.sleep(0.6)
         return BY_TEXT[text]
 
     monkeypatch.setattr(compiler, "_call", slow)
 
     async def go(c):
-        return await post(c, session("S-late")), await post(c, of("S-late", EVENTS[2]))
+        start = await post(c, session("S-late2"))
+        pay = await post(c, of("S-late2", transfer(2, "23:00:00", 100)))
+        return start, pay
 
-    start, login = run(go)
-    assert start == (200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []})
-    assert registry.sessions["S-late"].night.ruleset["rules"]  # rules applied once compiled
-    assert registry.sessions["S-late"].responses[1][1:] == start
+    start, pay = run(go)
+    assert start[0] == 200 and pay[0] == 200 and pay[1]["matched_rules"] == []

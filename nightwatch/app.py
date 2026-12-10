@@ -2,6 +2,7 @@
 
 import contextlib
 import logging
+import os
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -32,6 +33,11 @@ registry = Registry()
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/version")
+async def version():
+    return {"revision": os.environ.get("GIT_SHA", "unknown")}
 
 
 @app.post("/decide")

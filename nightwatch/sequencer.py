@@ -17,7 +17,7 @@ log = logging.getLogger("nightwatch")
 
 # Budget per request is 8 s (PS §12); keep a margin to send the response.
 DEADLINE_S = float(os.environ.get("NW_DEADLINE_S", "7.3"))
-LATE_COMPILE_S = float(os.environ.get("NW_LATE_COMPILE_S", "15"))
+LATE_MARGIN_S = 0.4  # time kept back to decide and answer once the wait for late rules ends
 RULES_EVENTS = ("SESSION_START", "RULES_UPDATE")
 MONEY_EFFECT = MONEY_IN | MONEY_OUT | {"ANALYST_VERDICT"}
 
@@ -47,6 +47,7 @@ class Session:
         self.responses: dict[int, tuple] = {}  # seq -> (canonical payload, status, body)
         self.running = False
         self.gap_timer = None
+        self.late_rules = None  # (compile task, raw ruleset) answered ACK but not yet compiled
 
     async def submit(self, event, canon):
         seq = event["seq"]
@@ -83,8 +84,7 @@ class Session:
                 self.responses[self.cursor] = (item.canon, *result)
                 del self.pending[self.cursor]
                 self.cursor += 1
-                if not item.future.done():
-                    item.future.set_result(result)
+                item.future.set_result(result)
         finally:
             self.running = False
         if self.pending and self.gap_timer is None:
@@ -100,37 +100,60 @@ class Session:
     async def _process(self, item):
         event, loop = item.event, asyncio.get_running_loop()
         try:
-            ruleset = None
             if item.compiling is not None:
-                rules = event["config"]["rules"] if event["type"] == "SESSION_START" else event["rules"]
-                compiled = None
-                try:
-                    compiled = await asyncio.wait_for(
-                        asyncio.shield(item.compiling), max(0.0, item.deadline - loop.time())
-                    )
-                except asyncio.TimeoutError:
-                    # Too slow for this request. A valid ruleset's expected answer is always ACK (PS §8.4),
-                    # so answer now and hold the night until the rules are known: a 422 here would put
-                    # every later event of the night on the wrong ruleset.
-                    item.future.set_result((200, ACK))
-                    try:
-                        compiled = await asyncio.wait_for(asyncio.shield(item.compiling), LATE_COMPILE_S)
-                    except Exception as e:
-                        log.warning("late compile failed seq=%s: %r", event["seq"], e)
-                except Exception as e:
-                    log.warning("compile failed seq=%s: %r", event["seq"], e)
-                if compiled is not None:
-                    ruleset = build_ruleset(rules, compiled)
-                result = self.night.process(event, ruleset)
-                return (200, ACK) if item.future.done() else result
-            elif event["type"] in MONEY_EFFECT and loop.time() > item.deadline:
+                return await self._rules_event(item, loop)
+            if event["type"] in MONEY_OUT:
+                await self._await_late_rules(item, loop)
+            elif self.late_rules and self.late_rules[0].done():
+                await self._await_late_rules(item, loop)
+            if event["type"] in MONEY_EFFECT and loop.time() > item.deadline:
                 # The grader has timed out on this event: it must have no effect on money (PS §5.1).
                 log.warning("deadline passed seq=%s, skipped", event["seq"])
                 return 503, {"error": "TIMEOUT"}
-            return self.night.process(event, ruleset)
+            return self.night.process(event)
         except Exception:
             log.exception("process failed seq=%s", event["seq"])
             return 500, {"error": "INTERNAL"}
+
+    async def _rules_event(self, item, loop):
+        event = item.event
+        rules = event["config"]["rules"] if event["type"] == "SESSION_START" else event["rules"]
+        self.late_rules = None  # a newer ruleset replaces one still compiling
+        # Wait no longer than the earliest deadline of anything queued in this night (itself included),
+        # so a slow compile can't eat the budget of the payments behind it.
+        budget = min(p.deadline for p in self.pending.values()) - loop.time() - LATE_MARGIN_S
+        try:
+            compiled = await asyncio.wait_for(asyncio.shield(item.compiling), max(0.0, budget))
+        except asyncio.TimeoutError:
+            # Too slow for this request. A valid ruleset's expected answer is always ACK (PS §8.4), and a
+            # 422 would leave the rest of the night on the wrong rules. So: ACK in time, keep deciding
+            # on the rules in force (the default after SESSION_START), and switch the moment they compile.
+            interim = build_ruleset(rules, None) if event["type"] == "SESSION_START" else self.night.ruleset
+            self.night.process(event, interim)
+            self.late_rules = (item.compiling, rules)
+            return 200, ACK
+        except Exception as e:
+            log.warning("compile failed seq=%s: %r", event["seq"], e)
+            return self.night.process(event, None)
+        return self.night.process(event, build_ruleset(rules, compiled))
+
+    async def _await_late_rules(self, item, loop):
+        """Give a late ruleset until just before this event's deadline, then decide in time regardless."""
+        if self.late_rules is None:
+            return
+        task, rules = self.late_rules
+        try:
+            compiled = await asyncio.wait_for(
+                asyncio.shield(task), max(0.0, item.deadline - loop.time() - LATE_MARGIN_S)
+            )
+        except asyncio.TimeoutError:
+            return
+        except Exception as e:
+            log.warning("late compile failed: %r", e)  # previous rules stay in force (RL §1.8)
+            self.late_rules = None
+            return
+        self.night.ruleset = build_ruleset(rules, compiled)
+        self.late_rules = None
 
 
 class Registry:

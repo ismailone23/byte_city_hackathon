@@ -19,11 +19,12 @@ ci=$(gh api "repos/$SLUG/commits/$new/check-runs" \
 [ "$ci" = success ] || { echo "CI is '$ci' for ${new:0:7}, not deploying"; exit 0; }
 
 git checkout -q --detach "$new"
-docker build -q -t "nightwatch:${new:0:7}" . >/dev/null
+docker build -q --label sha="$new" -t "nightwatch:${new:0:7}" . >/dev/null
 prev=$(docker inspect -f '{{.Config.Image}}' nightwatch 2>/dev/null || true)
 run() {
   docker rm -f nightwatch >/dev/null 2>&1 || true
   docker run -d --name nightwatch --restart unless-stopped --env-file "$ROOT/nightwatch.env" \
+    -e GIT_SHA="$(docker inspect -f '{{index .Config.Labels "sha"}}' "$1")" \
     -p "$ADDR:8000" "$1" >/dev/null
 }
 run "nightwatch:${new:0:7}"
