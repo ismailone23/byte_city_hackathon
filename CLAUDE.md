@@ -11,7 +11,7 @@ Entry for the RUET CSE Fest 2K27 "Byte City" AI Hackathon, Mission 01 "Night Wat
 - Setup: `python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt -r requirements-dev.txt`. Use the venv: the global Python has a broken logfire pytest plugin.
 - Tests (LLM faked): `.venv/Scripts/python -m pytest -q`; one test: `... -m pytest -q tests/test_sequencer.py -k gap`.
 - Run: `.venv/Scripts/python -m uvicorn nightwatch.app:app --port 8000 --workers 1`. **Never more than one worker or instance.**
-- Live checks (need the key): `python -m scripts.check_compiler --nights 3` (held-out rules in `tests/compiler_cases.json` + cold-cache latency), `python -m scripts.replay_night <base-url>` (Night 0, diffs graded fields).
+- Live checks (need the key): `python -m scripts.check_compiler --nights 3` (held-out rules in `tests/compiler_cases.json` + cold-cache latency), `python -m scripts.replay_night <base-url>` (Night 0, diffs graded fields), `python -m scripts.live_bench <base-url> --nights 5` (cold-cache nights through HTTPS, checked against our engine fed the hand-written rules).
 
 Request flow: `app.py` → `sequencer.py` (parse via `validation.py`, per-session seq order, gaps, duplicates, deadline; compiles rules on arrival via `compiler.py`) → `night.py` (ledger + pipeline) → `rules.py` (evaluate, combine) + `facts.py` (built-ins, table-driven features).
 
