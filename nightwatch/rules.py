@@ -79,9 +79,9 @@ def facts_read(cond, out=None):
 def run_rules(rules, default, get_fact):
     """rules: enabled compiled rules, already in evaluation order.
 
-    Returns (decision, reason_codes, matched rules). The combination of several matches is not
-    specified by the PDFs (PRD §3a.1): most severe decision wins, reasons keep evaluation order,
-    deduplicated, NONE dropped when another reason is present.
+    Returns (decision, reason_codes, matched rules). Organizer clarification (10 Dec): the strictest
+    decision wins (DECLINE > HOLD > APPROVE) and reason_codes come only from matched rules with that
+    decision; they keep evaluation order, deduplicated, NONE dropped when another reason is present.
     """
     matched = []
     for rule in rules:
@@ -92,7 +92,7 @@ def run_rules(rules, default, get_fact):
     if not matched:
         return default["decision"], [default["reason"]], []
     decision = max((r["then"]["decision"] for r in matched), key=SEVERITY.__getitem__)
-    reasons = list(dict.fromkeys(r["then"]["reason"] for r in matched))
+    reasons = list(dict.fromkeys(r["then"]["reason"] for r in matched if r["then"]["decision"] == decision))
     if len(reasons) > 1 and "NONE" in reasons:
         reasons.remove("NONE")
     return decision, reasons, matched

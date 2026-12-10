@@ -75,8 +75,14 @@ def test_combination():
     ]
     decision, reasons, matched = run_rules(rules, DEFAULT, lambda n: None)
     assert decision == "DECLINE"
-    assert reasons == ["MULE_ACTIVITY", "CARD_TESTING"]
+    assert reasons == ["MULE_ACTIVITY"]  # only from rules with the winning decision (c), not a or d
     assert [r["id"] for r in matched] == ["a", "b", "c", "d"]
+    # HOLD wins: reasons of the HOLD rules in evaluation order; the APPROVE rule's NONE is not one of them
+    decision, reasons, _ = run_rules([rules[1], rules[3], rules[0]], DEFAULT, lambda n: None)
+    assert (decision, reasons) == ("HOLD", ["CARD_TESTING"])
+    hold_rules = [rule("x", "HOLD", "CARD_TESTING", TRUE), rule("y", "APPROVE", "NONE", TRUE)]
+    hold_rules.append(rule("z", "HOLD", "MULE_ACTIVITY", TRUE))
+    assert run_rules(hold_rules, DEFAULT, lambda n: None)[:2] == ("HOLD", ["CARD_TESTING", "MULE_ACTIVITY"])
 
 
 # --- facts and features (RL §2) ---

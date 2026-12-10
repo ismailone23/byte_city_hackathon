@@ -23,8 +23,14 @@ MONEY_EFFECT = MONEY_IN | MONEY_OUT | {"ANALYST_VERDICT"}
 
 
 def canonical(event):
-    # Compare text, never dicts: in Python {"a": True} == {"a": 1}.
-    return json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    """The payload a duplicate must repeat: everything but received_at, which a redelivery may change
+    (organizer clarification, 10 Dec). Compared as text, never dicts: in Python {"a": True} == {"a": 1}."""
+    return json.dumps(
+        {k: v for k, v in event.items() if k != "received_at"},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
 
 
 class Item:

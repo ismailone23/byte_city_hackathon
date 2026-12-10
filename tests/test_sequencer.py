@@ -85,6 +85,7 @@ def test_errors_and_duplicates():
         out["unknown_account"] = await post(c, {**t, "account_id": "A-404"})  # 400 does not take seq 2
         out["first"] = await post(c, t)
         out["dup"] = await post(c, t)
+        out["dup_new_received_at"] = await post(c, {**t, "received_at": "2026-12-10T23:59:59+06:00"})
         out["mismatch"] = await post(c, {**t, "amount": 101})
         out["bool_vs_int"] = (
             await post(c, {**t, "seq": 3, "amount": 1}),
@@ -96,7 +97,7 @@ def test_errors_and_duplicates():
     assert out["malformed"] == (400, {"error": "MALFORMED_JSON"})
     assert out["unknown_session"] == (400, {"error": "UNKNOWN_SESSION"})
     assert out["unknown_account"] == (400, {"error": "UNKNOWN_ACCOUNT"})
-    assert out["first"][0] == 200 and out["first"] == out["dup"]
+    assert out["first"][0] == 200 and out["first"] == out["dup"] == out["dup_new_received_at"]
     assert out["mismatch"] == (409, {"error": "PAYLOAD_MISMATCH"})
     assert out["bool_vs_int"][1] == (400, {"error": "INVALID_FIELD"})
 
