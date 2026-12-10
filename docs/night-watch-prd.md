@@ -78,7 +78,7 @@ RL §1.8: "If you cannot compile a ruleset, answer 422 {"error":"COMPILATION_FAI
 | 7 | Treating `counterparty.first_seen: null` or `memo: null` as MISSING_FIELD | The `first_seen` key is required but its value may be null. `memo` may be absent or null. Every other null → 400 MISSING_FIELD |
 | 8 | Ordering by `received_at` | Order by `seq` only. Windows use `ts`. In Night 0, seq 3 has a *later* received_at than seq 4 |
 | 9 | Keying hold capacity by `hour` alone | Key by **Dhaka date+hour of `ts`**: nights cross midnight (22:30 → 04:00) |
-| 10 | A HOLD downgraded at step 5 still using capacity | It doesn't. It becomes APPROVE with `["HOLD_CAPACITY_EXCEEDED"]`, debits the amount, and keeps matched_rules unchanged |
+| 10 | A HOLD downgraded at step 5 still using capacity | It doesn't. It becomes APPROVE with `["HOLD_CAPACITY_EXCEEDED"]`, debits the amount, keeps matched_rules unchanged, and **still carries `facts`** (it reached the rule engine) |
 | 11 | Funds check against the ledger balance | Check against the *available* balance (holds reduce it). An amount **equal** to the available balance passes |
 | 12 | Credits blocked on frozen accounts | Money coming in is always credited, including to the receiving side of an INTERNAL transfer |
 | 13 | A verdict on a HOLD that became APPROVE, or a repeated verdict | No money effect |
@@ -98,7 +98,7 @@ RL §1.8: "If you cannot compile a ruleset, answer 422 {"error":"COMPILATION_FAI
 
 ## 4. Architecture (smallest thing that fully works)
 
-- **Stack:** Python 3.12 + FastAPI + uvicorn, **1 worker**, asyncio, everything in memory. No database. Standard library: `datetime`, `zoneinfo`, `unicodedata`, `json`. Reason: fast to build, and the `anthropic` SDK is async.
+- **Stack:** Python 3.12 + FastAPI + uvicorn, **1 worker**, asyncio, everything in memory. No database. Standard library: `datetime`, `zoneinfo`, `unicodedata`, `json`. Reason: fast to build, and the OpenAI Python SDK is async (`AsyncOpenAI`).
 - **Hosting:** an always-on single instance (Railway, Fly.io with 1 machine, or a small VPS behind Caddy for HTTPS). Avoid autoscaling to more than one instance. A cold start is fine (the grader waits 90 s for health), but a **restart mid-night loses that night**.
 - **Per-session ordering:** use one `asyncio.Lock`/condition per session.
   - Each request validates, stores itself in `pending[seq]`, then waits until `cursor == seq`.
@@ -112,15 +112,18 @@ RL §1.8: "If you cannot compile a ruleset, answer 422 {"error":"COMPILATION_FAI
   - Compile time is capped by the time left, not fixed. The cap is `min(4 s, earliest deadline among queued requests − now − 0.5 s)`, so money events waiting behind a compile still have room.
   - **Commit rule:** PS §5.1 says a timed-out event "has no effect on your money". So the processor must **not** apply a money effect for an event that is already past its deadline. *(Whether that event still enters the feature history is not stated; our inference is that it doesn't.)*
   - Use the deadline, not client-disconnect detection, as the signal.
-- **Rule compilation:** use an LLM with JSON output following the RL §1.1 condition grammar.
+- **Compile on arrival, not on turn.** When a SESSION_START or RULES_UPDATE arrives, start compiling its rule texts immediately, even if its seq is not up yet. When its turn comes the cache is usually warm, so money events queued behind it don't pay for the compile.
+- **Gaps can stack.** Each missing seq gets its own `gap_timeout_ms` wait, so a run of lost seqs can push a waiting request towards 8 s. The deadline rule above covers the money side; gate test 4 should include a run of 3 lost seqs.
+- **Rule compilation:** use the OpenAI Responses API with **strict Structured Outputs** (`text.format = {type: "json_schema", strict: true, schema}`) following the RL §1.1 condition grammar.
+  - Schema: the root must be an object (wrap as `{"when","then","stop"}`), recursion via `$defs`/`$ref`. Strict mode makes every property required: a leaf's `value` is an `anyOf` of integer, string, boolean, null and array (null for `is_missing`). `op`, `decision`, `reason` are enums. **`fact` stays a free string**: rules may name undefined facts on purpose, and those must compile and read as missing.
   - The system prompt holds the full keyword table, the §1.7 conventions, and the Night 0 example, cached with prompt caching.
   - **One call per rule, all in parallel. Cache by exact rule text** (global, across nights, because hidden nights likely reuse texts).
-  - Temperature 0.
+  - Don't rely on temperature (not confirmed for this model). Determinism comes from the per-text cache: the first translation of a text is the one used for the rest of the run.
   - Validate the AST shape. Map anything that is not a known keyword to an "undefined" name, which reads as missing.
   - Timeout comes from the request deadline (see above), with one retry only if time is left.
-- **Model choice:** start with the fastest current Claude model (Haiku 5.5). Measure it on the **held-out** test set (Task B1), which must not overlap with the prompt's examples. Switch to Sonnet 5.5 only if the accuracy is worse. Latency only matters on SESSION_START and RULES_UPDATE, and the cache absorbs repeated texts.
-  - Confirm current model IDs and structured-output support against the docs at implementation time.
-  - The API key must have enough credit and rate-limit headroom for 48 hours of concurrent nights.
+- **Model choice:** `gpt-5.4-mini` (overridable with `NW_MODEL`). Reasoning effort starts at `none` (its default, fastest); compare with `low` on the **held-out** set (Task B1), which must not overlap with the prompt's examples. Pick the setting that gets the held-out decisions right within the request deadline under concurrent cold-cache load.
+  - Key from `OPENAI_API_KEY` (never committed; `.env.example` only).
+  - Check rate limits and credit on the OpenAI project: several nights can send RULES_UPDATE at once, each firing one call per rule in parallel, for 48 hours.
 - **Features:** one table-driven spec per keyword: `(event types, key, filter, window, include_current, aggregate: count|sum|max|distinct|latest_field|mins_since)`. A single generic function computes it by scanning the session history. Nights are small, so an O(n) scan is fine.
 
 ## 5. Tasks: two tracks, timed to the clock (re-planned at 6:28 PM)
