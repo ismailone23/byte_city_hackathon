@@ -48,16 +48,16 @@ Each graded field is one check: status/error code, decision, reason_codes, match
    - **Working assumption:** final decision = most severe among matched rules (DECLINE > HOLD > APPROVE). reason_codes = the reasons of matched rules in evaluation order, deduplicated, with NONE dropped unless nothing else is left. If no rule matches: `default.decision` and `[default.reason]`.
    - Keep this in **one function** so it is a one-line switch. **Ask the organizers** if a Q&A channel exists.
 2. **🟠 The "Participant Guidelines" document is referenced (PS p.4) but is not in `problem_set/`.** It holds the rules of conduct and the submission form, and may set AI-API rules, repo visibility or video requirements. **Get it.** Breaking a conduct rule can disqualify us no matter how well we score.
-3. **🟠 The meaning of "same payload" for duplicates is unclear.** `received_at` is "delayed by different amounts" and "no pipeline step uses it". A re-delivered duplicate could carry a different `received_at`. **Decision:** compare canonical JSON *excluding `received_at`*, so we don't return a false 409 PAYLOAD_MISMATCH.
-4. **🟡 A FRAUD verdict on a transfer that was never processed or was given up** cannot tell us the payee. We set confirmed_fraud only when the referenced TRANSFER is in our history.
-5. **🟡 The Taka formula misbehaves.** Night 0's `saved_reference` is −22500 because the official rules held a legitimate payment. The score is clamped to [0, 1], and `night_taka: null` means only nights with fraud count. **Never add our own fraud checks to "save more Taka"**: RL §1.6 says this makes the answers wrong, and the clamp means we cannot beat 1.0 anyway.
+3. **Duplicates: compare the whole payload.** PS §6: a duplicate is "same seq, same payload". PS §8.4: `PAYLOAD_MISMATCH` is "a seq you already have arrives with a different payload". `received_at` is part of the payload. **Decision:** compare the whole parsed JSON (ignore key order and whitespace only). Same → replay the stored response. Different in any field → 409 PAYLOAD_MISMATCH.
+4. **🟡 A FRAUD verdict on a transfer that was never processed or was given up** cannot tell us the payee. We set confirmed_fraud only when the referenced TRANSFER is in our history. *(Our inference; PS §10.4 is silent on this case.)*
+5. **🟡 The Taka formula misbehaves.** Night 0's `saved_reference` is −22500 because the official rules held a legitimate payment. The score is clamped to [0, 1], and only nights with fraud count (PS §11.1). *(That `night_taka: null` marks a no-fraud night is our inference.)* **Never add our own fraud checks to "save more Taka"**: RL §1.6 says this makes the answers wrong, and the clamp means we cannot beat 1.0 anyway.
 
-### 3b. A 422 is never the expected answer, so avoid it
+### 3b. Compile failure → 422, exactly as the spec says
 
-RL §1.8: the expected answer to every SESSION_START or RULES_UPDATE is ACK. A 422 is "never the expected answer" and fails that event's checks.
-- **Decision:** always return ACK.
-- If a single rule fails to compile after a retry, drop that rule and keep the others. If the whole ruleset fails, keep the previous ruleset (for SESSION_START, use the default only).
-- This gives the same state as a 422 but passes the ACK check. A retry inside the 8 s budget is still required.
+RL §1.8: "If you cannot compile a ruleset, answer 422 {"error":"COMPILATION_FAILED"}. The event still takes its seq's turn, and a duplicate of it gets the same 422. After a failed SESSION_START the night exists with its config and accounts but no rules: every event that reaches the rule engine gets the ruleset's default. After a failed RULES_UPDATE the previous ruleset stays in force."
+- "Never the expected answer" (PS §8.4) means the grader's rulesets always compile. It is **not** permission to answer ACK on a real failure.
+- **Decision:** on a real failure, answer 422 and apply the rule above to the **whole ruleset**. Never drop a single rule and ACK the rest.
+- Effort goes into not failing: one retry inside the 8 s budget, parallel per-rule calls, and a cache keyed by text.
 
 ### 3c. Silent killers (the code passes a smoke test but loses many checks)
 
@@ -77,8 +77,8 @@ RL §1.8: the expected answer to every SESSION_START or RULES_UPDATE is ACK. A 4
 | 12 | Credits blocked on frozen accounts | Money coming in is always credited, including to the receiving side of an INTERNAL transfer |
 | 13 | A verdict on a HOLD that became APPROVE, or a repeated verdict | No money effect |
 | 14 | Treating a 400 event as having used its seq | It didn't. It is not stored and the seq slot stays open (the gap timer may still give it up) |
-| 15 | Treating a 422 as not using its seq | It does use the seq. A duplicate of it gets the same 422 (moot if we always ACK) |
-| 16 | Duplicate arrives while the original is still buffered | Wait and return the same result. If the payload differs → 409 immediately |
+| 15 | Treating a 422 as not using its seq | It does use the seq. A duplicate of it gets the same 422 (RL §1.8) |
+| 16 | Duplicate arrives while the original is still buffered | Wait and return the same result. If the payload differs → 409 immediately. *(Our inference; PS §6 only says to repeat the first answer.)* |
 | 17 | Running more than one worker or instance (uvicorn `--workers 4`, autoscaling) | In-memory state splits and every night breaks. **Exactly one process** |
 | 18 | `contains_any` | NFC-normalize and lower-case both sides. The fact must be a string. An empty-string element matches any present string. An empty list is false |
 | 19 | `neq` / `not_in` on a missing fact | False (not true). Only `not` flips it |
@@ -97,7 +97,7 @@ RL §1.8: the expected answer to every SESSION_START or RULES_UPDATE is ACK. A 4
 - **Per-session ordering:** use one `asyncio.Lock`/condition per session.
   - Each request validates, stores itself in `pending[seq]`, then waits until `cursor == seq`.
   - The processor drains `pending` in seq order.
-  - Gap timer: while `pending` holds something beyond `cursor` and `cursor` itself is missing for `gap_timeout_ms` (measured from when we became blocked), mark `cursor` as given up, advance it, and continue.
+  - Gap timer: while `pending` holds something beyond `cursor` and `cursor` itself is missing for `gap_timeout_ms` (measured from when we became blocked; *the start point is our inference, the docs only say "how long to wait for a missing event"*), mark `cursor` as given up, advance it, and continue.
   - A seq below the cursor that was never processed → 409 STALE_SEQ.
   - A seq below the cursor that was processed → duplicate path.
 - **Rule compilation:** use an LLM with JSON output following the RL §1.1 condition grammar.
@@ -120,7 +120,7 @@ RL §1.8: the expected answer to every SESSION_START or RULES_UPDATE is ACK. A 4
 | 3 | Session store, seq buffer, gap timeout, duplicates (stored status+body), PAYLOAD_MISMATCH, STALE_SEQ | Concurrent replay test: shuffled burst of 30, a dropped seq, a late copy | 40m |
 | 4 | Ledger + pipeline steps 1–7, capacity per date-hour, freeze, verdicts, INTERNAL credit | Ledger unit tests (traps 9–13) | 35m |
 | 5 | Facts + features (table-driven) + evaluator (strict types, `contains_any`, missing semantics) using **hand-written ASTs** | Unit tests per feature, especially traps 2–5, 18–23 | 50m |
-| 6 | LLM compiler + cache + parallel calls + fallback (always ACK). Write about 15 paraphrased rules covering every §1.7 convention (types, lists, empty groups, `not`, outcome-first, undefined windows) and check the ASTs | Night 0 rules compile to exactly the §1.7 JSON | 40m |
+| 6 | LLM compiler + cache + parallel calls + 422 on real failure (RL §1.8). Write about 15 paraphrased rules covering every §1.7 convention (types, lists, empty groups, `not`, outcome-first, undefined windows) and check the ASTs | Night 0 rules compile to exactly the §1.7 JSON | 40m |
 | 7 | Replay `Night_Watch_Night_0.json` against the deployed URL, honouring the waves (seq 4 before 3), and diff status plus every graded field | 7/7 deliveries match | 15m |
 | 8 | Freeze: README, `.env.example`, final deploy, submit the form, record the video | Health check from outside, form submitted before 10 PM | 20m |
 
@@ -132,7 +132,7 @@ The critical path is 1 → 3 → 4 → 5 → 7. Task 6 can be built in parallel 
 |---|---|---|
 | Wrong combination semantics (3a.1) | Med | Isolate in one function and ask the organizers |
 | LLM mistranslation (`gte` vs `gt`, include-current features, type naming) | Med | Strong prompt with the keyword table, a paraphrase test set, AST validation, temperature 0 |
-| LLM slow or down during the 48 h window | Low-Med | Per-text cache, parallel per-rule calls, timeout with fallback, enough credits |
+| LLM slow or down during the 48 h window | Low-Med | Per-text cache, parallel per-rule calls, one retry inside 8 s, then 422 per RL §1.8, enough credits |
 | Host restarts or scales out | Med on free tiers | One always-on instance, pinned to a single worker |
 | Running out of time | High | Deploy first, keep the critical path, skip everything optional |
 
