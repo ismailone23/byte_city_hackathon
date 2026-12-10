@@ -1,49 +1,191 @@
 [
-  {"text": "If this card has made more than 3 card payments in the 10 minutes before this one, decline it as card testing, freeze the account, and don't check any further rules.",
-   "expect": {"when": {"fact": "f.card_count_10m", "op": "gt", "value": 3},
-              "then": {"decision": "DECLINE", "reason": "CARD_TESTING", "freeze": true}, "stop": true}},
-  {"text": "Hold it for the analysts as mule activity when at least 4 different accounts have sent transfers to this payee in the 15 minutes before this event, counting this transfer too. Keep checking the rest.",
-   "expect": {"when": {"fact": "f.senders_15m", "op": "gte", "value": 4},
-              "then": {"decision": "HOLD", "reason": "MULE_ACTIVITY", "freeze": false}, "stop": false}},
-  {"text": "If the customer is aged 60 or more and the transfer memo contains any of these, ignoring case: \"lottery\", \"পুরস্কার\", \"bkash agent\", then hold it for the analysts as a social engineering scam and keep checking the rest.",
-   "expect": {"when": {"all": [{"fact": "event.customer.age_band", "op": "eq", "value": "60+"},
-                               {"fact": "event.memo", "op": "contains_any", "value": ["lottery", "পুরস্কার", "bkash agent"]}]},
-              "then": {"decision": "HOLD", "reason": "SOCIAL_ENGINEERING_SCAM", "freeze": false}, "stop": false}},
-  {"text": "If the customer has failed to log in 3 or more times in the 50 minutes before this event, decline it as an account takeover and don't check any further rules.",
-   "expect_fact_not_in_table": true,
-   "expect": {"when": {"fact": "*", "op": "gte", "value": 3},
-              "then": {"decision": "DECLINE", "reason": "ACCOUNT_TAKEOVER", "freeze": false}, "stop": true}},
-  {"text": "Approve it with no fraud reason and don't check any further rules when the payee has been paid by this customer before and it is not the case that both the analysts have confirmed this payee as a fraudster and the amount is more than 20000 Taka.",
-   "expect": {"when": {"all": [{"fact": "counterparty.is_new", "op": "eq", "value": false},
-                               {"not": {"all": [{"fact": "counterparty.confirmed_fraud", "op": "eq", "value": true},
-                                                {"fact": "event.amount", "op": "gt", "value": 20000}]}}]},
-              "then": {"decision": "APPROVE", "reason": "NONE", "freeze": false}, "stop": true}},
-  {"text": "If the account has been inactive for 180 days or more before tonight and the amount is at least 300 percent of the customer's average monthly outgoing payments, decline it as a dormant reactivation, freeze the account, and keep checking the rest.",
-   "expect": {"when": {"all": [{"fact": "event.customer.last_active_days", "op": "gte", "value": 180},
-                               {"fact": "txn.amount_pct_of_monthly_avg", "op": "gte", "value": 300}]},
-              "then": {"decision": "DECLINE", "reason": "DORMANT_REACTIVATION", "freeze": true}, "stop": false}},
-  {"text": "If the transfer is sent by a rail that is none of these: \"INTERNAL\", and the customer's segment is something other than business, hold it for the analysts with no fraud reason and keep checking the rest.",
-   "expect": {"when": {"all": [{"fact": "event.rail", "op": "not_in", "value": ["INTERNAL"]},
-                               {"fact": "event.customer.segment", "op": "neq", "value": "BUSINESS"}]},
-              "then": {"decision": "HOLD", "reason": "NONE", "freeze": false}, "stop": false}},
-  {"text": "Decline it as mule activity when the total amount of outgoing payments (transfers, MFS cash-outs, card payments and bill payments) this account made in the 30 minutes before this event, including this one, is more than 100000 Taka, and don't check any further rules.",
-   "expect": {"when": {"fact": "f.out_sum_30m_inc", "op": "gt", "value": 100000},
-              "then": {"decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": false}, "stop": true}},
-  {"text": "If the memo on the account's most recent earlier transfer is missing or null, and the customer's latest password reset was done by the method \"CALL_CENTER\", hold it for the analysts as an account takeover and keep checking the rest.",
-   "expect": {"when": {"all": [{"fact": "f.last_memo", "op": "is_missing", "value": null},
-                               {"fact": "f.last_reset_method", "op": "eq", "value": "CALL_CENTER"}]},
-              "then": {"decision": "HOLD", "reason": "ACCOUNT_TAKEOVER", "freeze": false}, "stop": false}},
-  {"text": "If the customer's average monthly outgoing amount is equal to the string \"0\", decline it as an account takeover and keep checking the rest.",
-   "expect": {"when": {"fact": "event.customer.avg_monthly_out", "op": "eq", "value": "0"},
-              "then": {"decision": "DECLINE", "reason": "ACCOUNT_TAKEOVER", "freeze": false}, "stop": false}},
-  {"text": "If any one of an empty list of conditions is met, decline it as card testing and don't check any further rules.",
-   "expect": {"when": {"any": []},
-              "then": {"decision": "DECLINE", "reason": "CARD_TESTING", "freeze": false}, "stop": true}},
-  {"text": "If it's a card payment and the merchant country is none of these: \"BD\", and the payment was made online, and this card's largest card payment in the 120 minutes before this event, counting this one, is less than 500 Taka, hold it for the analysts as card testing and keep checking the rest.",
-   "expect": {"when": {"all": [{"fact": "event.type", "op": "eq", "value": "CARD_TXN"},
-                               {"fact": "event.merchant.country", "op": "not_in", "value": ["BD"]},
-                               {"fact": "event.entry_mode", "op": "eq", "value": "ONLINE"},
-                               {"fact": "f.card_max_120m", "op": "lt", "value": 500}]},
-              "then": {"decision": "HOLD", "reason": "CARD_TESTING", "freeze": false}, "stop": false},
-   "event_type_optional": true}
+  {
+    "text": "If this card has made more than 3 card payments in the 10 minutes before this one, decline it as card testing, freeze the account, and don't check any further rules.",
+    "expect": {
+      "when": { "fact": "f.card_count_10m", "op": "gt", "value": 3 },
+      "then": {
+        "decision": "DECLINE",
+        "reason": "CARD_TESTING",
+        "freeze": true
+      },
+      "stop": true
+    }
+  },
+  {
+    "text": "Hold it for the analysts as mule activity when at least 4 different accounts have sent transfers to this payee in the 15 minutes before this event, counting this transfer too. Keep checking the rest.",
+    "expect": {
+      "when": { "fact": "f.senders_15m", "op": "gte", "value": 4 },
+      "then": {
+        "decision": "HOLD",
+        "reason": "MULE_ACTIVITY",
+        "freeze": false
+      },
+      "stop": false
+    }
+  },
+  {
+    "text": "If the customer is aged 60 or more and the transfer memo contains any of these, ignoring case: \"lottery\", \"পুরস্কার\", \"bkash agent\", then hold it for the analysts as a social engineering scam and keep checking the rest.",
+    "expect": {
+      "when": {
+        "all": [
+          { "fact": "event.customer.age_band", "op": "eq", "value": "60+" },
+          {
+            "fact": "event.memo",
+            "op": "contains_any",
+            "value": ["lottery", "পুরস্কার", "bkash agent"]
+          }
+        ]
+      },
+      "then": {
+        "decision": "HOLD",
+        "reason": "SOCIAL_ENGINEERING_SCAM",
+        "freeze": false
+      },
+      "stop": false
+    }
+  },
+  {
+    "text": "If the customer has failed to log in 3 or more times in the 50 minutes before this event, decline it as an account takeover and don't check any further rules.",
+    "expect_fact_not_in_table": true,
+    "expect": {
+      "when": { "fact": "*", "op": "gte", "value": 3 },
+      "then": {
+        "decision": "DECLINE",
+        "reason": "ACCOUNT_TAKEOVER",
+        "freeze": false
+      },
+      "stop": true
+    }
+  },
+  {
+    "text": "Approve it with no fraud reason and don't check any further rules when the payee has been paid by this customer before and it is not the case that both the analysts have confirmed this payee as a fraudster and the amount is more than 20000 Taka.",
+    "expect": {
+      "when": {
+        "all": [
+          { "fact": "counterparty.is_new", "op": "eq", "value": false },
+          {
+            "not": {
+              "all": [
+                {
+                  "fact": "counterparty.confirmed_fraud",
+                  "op": "eq",
+                  "value": true
+                },
+                { "fact": "event.amount", "op": "gt", "value": 20000 }
+              ]
+            }
+          }
+        ]
+      },
+      "then": { "decision": "APPROVE", "reason": "NONE", "freeze": false },
+      "stop": true
+    }
+  },
+  {
+    "text": "If the account has been inactive for 180 days or more before tonight and the amount is at least 300 percent of the customer's average monthly outgoing payments, decline it as a dormant reactivation, freeze the account, and keep checking the rest.",
+    "expect": {
+      "when": {
+        "all": [
+          {
+            "fact": "event.customer.last_active_days",
+            "op": "gte",
+            "value": 180
+          },
+          { "fact": "txn.amount_pct_of_monthly_avg", "op": "gte", "value": 300 }
+        ]
+      },
+      "then": {
+        "decision": "DECLINE",
+        "reason": "DORMANT_REACTIVATION",
+        "freeze": true
+      },
+      "stop": false
+    }
+  },
+  {
+    "text": "If the transfer is sent by a rail that is none of these: \"INTERNAL\", and the customer's segment is something other than business, hold it for the analysts with no fraud reason and keep checking the rest.",
+    "expect": {
+      "when": {
+        "all": [
+          { "fact": "event.rail", "op": "not_in", "value": ["INTERNAL"] },
+          { "fact": "event.customer.segment", "op": "neq", "value": "BUSINESS" }
+        ]
+      },
+      "then": { "decision": "HOLD", "reason": "NONE", "freeze": false },
+      "stop": false
+    }
+  },
+  {
+    "text": "Decline it as mule activity when the total amount of outgoing payments (transfers, MFS cash-outs, card payments and bill payments) this account made in the 30 minutes before this event, including this one, is more than 100000 Taka, and don't check any further rules.",
+    "expect": {
+      "when": { "fact": "f.out_sum_30m_inc", "op": "gt", "value": 100000 },
+      "then": {
+        "decision": "DECLINE",
+        "reason": "MULE_ACTIVITY",
+        "freeze": false
+      },
+      "stop": true
+    }
+  },
+  {
+    "text": "If the memo on the account's most recent earlier transfer is missing or null, and the customer's latest password reset was done by the method \"CALL_CENTER\", hold it for the analysts as an account takeover and keep checking the rest.",
+    "expect": {
+      "when": {
+        "all": [
+          { "fact": "f.last_memo", "op": "is_missing", "value": null },
+          { "fact": "f.last_reset_method", "op": "eq", "value": "CALL_CENTER" }
+        ]
+      },
+      "then": {
+        "decision": "HOLD",
+        "reason": "ACCOUNT_TAKEOVER",
+        "freeze": false
+      },
+      "stop": false
+    }
+  },
+  {
+    "text": "If the customer's average monthly outgoing amount is equal to the string \"0\", decline it as an account takeover and keep checking the rest.",
+    "expect": {
+      "when": {
+        "fact": "event.customer.avg_monthly_out",
+        "op": "eq",
+        "value": "0"
+      },
+      "then": {
+        "decision": "DECLINE",
+        "reason": "ACCOUNT_TAKEOVER",
+        "freeze": false
+      },
+      "stop": false
+    }
+  },
+  {
+    "text": "If any one of an empty list of conditions is met, decline it as card testing and don't check any further rules.",
+    "expect": {
+      "when": { "any": [] },
+      "then": {
+        "decision": "DECLINE",
+        "reason": "CARD_TESTING",
+        "freeze": false
+      },
+      "stop": true
+    }
+  },
+  {
+    "text": "If it's a card payment and the merchant country is none of these: \"BD\", and the payment was made online, and this card's largest card payment in the 120 minutes before this event, counting this one, is less than 500 Taka, hold it for the analysts as card testing and keep checking the rest.",
+    "expect": {
+      "when": {
+        "all": [
+          { "fact": "event.type", "op": "eq", "value": "CARD_TXN" },
+          { "fact": "event.merchant.country", "op": "not_in", "value": ["BD"] },
+          { "fact": "event.entry_mode", "op": "eq", "value": "ONLINE" },
+          { "fact": "f.card_max_120m", "op": "lt", "value": 500 }
+        ]
+      },
+      "then": { "decision": "HOLD", "reason": "CARD_TESTING", "freeze": false },
+      "stop": false
+    },
+    "event_type_optional": true
+  }
 ]

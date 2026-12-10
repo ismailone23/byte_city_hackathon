@@ -23,11 +23,11 @@ python -m scripts.replay_night http://localhost:8000        # live: Night 0 repl
 
 ## Layout
 
-| Module | Role |
-|---|---|
-| `nightwatch/validation.py` | 400 errors (PS §8.4) |
-| `nightwatch/sequencer.py` | Per-session seq order, gap timeout, duplicates / 409s, request deadline |
-| `nightwatch/night.py` | Ledger, holds, freezes, verdicts, decision pipeline (PS §10) |
-| `nightwatch/rules.py` | Condition evaluation, combination of matched rules |
-| `nightwatch/facts.py` | Event fields, built-in facts, table-driven features |
-| `nightwatch/compiler.py` + `prompt.md` | English rule → condition tree, cached per text |
+| Module                                 | Role                                                                    |
+| -------------------------------------- | ----------------------------------------------------------------------- |
+| `nightwatch/validation.py`             | 400 errors (PS §8.4)                                                    |
+| `nightwatch/sequencer.py`              | Per-session seq order, gap timeout, duplicates / 409s, request deadline |
+| `nightwatch/night.py`                  | Ledger, holds, freezes, verdicts, decision pipeline (PS §10)            |
+| `nightwatch/rules.py`                  | Condition evaluation, combination of matched rules                      |
+| `nightwatch/facts.py`                  | Event fields, built-in facts, table-driven features                     |
+| `nightwatch/compiler.py` + `prompt.md` | English rule → condition tree, cached per text                          |

@@ -3,6 +3,7 @@
 Each request parses, then waits in `pending` until its seq is next. One pump per session drains
 `pending` strictly in seq order, so a night's state is only ever touched by one event at a time.
 """
+
 import asyncio
 import json
 import logging
@@ -31,7 +32,9 @@ class Item:
         self.event, self.canon = event, canon
         self.deadline = loop.time() + DEADLINE_S
         self.future = loop.create_future()
-        rules = event.get("config", {}).get("rules") if event["type"] == "SESSION_START" else event.get("rules")
+        rules = (
+            event.get("config", {}).get("rules") if event["type"] == "SESSION_START" else event.get("rules")
+        )
         self.compiling = compiler.start_ruleset(rules) if event["type"] in RULES_EVENTS else None
 
 
@@ -102,8 +105,9 @@ class Session:
                 rules = event["config"]["rules"] if event["type"] == "SESSION_START" else event["rules"]
                 compiled = None
                 try:
-                    compiled = await asyncio.wait_for(asyncio.shield(item.compiling),
-                                                      max(0.0, item.deadline - loop.time()))
+                    compiled = await asyncio.wait_for(
+                        asyncio.shield(item.compiling), max(0.0, item.deadline - loop.time())
+                    )
                 except asyncio.TimeoutError:
                     # Too slow for this request. A valid ruleset's expected answer is always ACK (PS §8.4),
                     # so answer now and hold the night until the rules are known: a 422 here would put

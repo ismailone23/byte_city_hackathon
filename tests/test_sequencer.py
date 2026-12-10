@@ -40,6 +40,7 @@ def run(coro_fn):
     async def go():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
             return await coro_fn(c)
+
     return asyncio.run(go())
 
 
@@ -75,15 +76,20 @@ def test_night0_replay_with_out_of_order_wave():
 
 def test_errors_and_duplicates():
     async def go(c):
-        out = {"malformed": await post(c, b"{nope"),
-               "unknown_session": await post(c, of("S-none", EVENTS[2]))}
+        out = {
+            "malformed": await post(c, b"{nope"),
+            "unknown_session": await post(c, of("S-none", EVENTS[2])),
+        }
         await post(c, session("S-1"))
         t = of("S-1", transfer(2, "23:00:00", 100))
         out["unknown_account"] = await post(c, {**t, "account_id": "A-404"})  # 400 does not take seq 2
         out["first"] = await post(c, t)
         out["dup"] = await post(c, t)
         out["mismatch"] = await post(c, {**t, "amount": 101})
-        out["bool_vs_int"] = await post(c, {**t, "seq": 3, "amount": 1}), await post(c, {**t, "seq": 3, "amount": True})
+        out["bool_vs_int"] = (
+            await post(c, {**t, "seq": 3, "amount": 1}),
+            await post(c, {**t, "seq": 3, "amount": True}),
+        )
         return out
 
     out = run(go)
@@ -153,6 +159,7 @@ def test_money_event_past_deadline_has_no_money_effect(monkeypatch):
 def test_release_gate_concurrent_nights_cold_compile_behind_gap(monkeypatch):
     """Gate item 4: a cold-cache RULES_UPDATE stuck behind a missing seq while money events queue,
     in 5 nights at once. Every answer must come well inside 8 s."""
+
     async def slow(text):
         await asyncio.sleep(2.0)  # cold compile
         return BY_TEXT[text]
@@ -172,7 +179,10 @@ def test_release_gate_concurrent_nights_cold_compile_behind_gap(monkeypatch):
 
     for elapsed, results in run(go):
         assert elapsed < 7.0
-        assert results[0] == (200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []})
+        assert results[0] == (
+            200,
+            {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []},
+        )
         assert all(status == 200 for status, _ in results)
         assert results[-1][1]["balance_after"] == 80000 - 30 * 100
 

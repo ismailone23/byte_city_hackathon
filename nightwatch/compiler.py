@@ -3,6 +3,7 @@
 Compilation is cached per exact text for the life of the process: the first translation of a text is
 the one used from then on, which keeps answers deterministic.
 """
+
 import asyncio
 import json
 import os
@@ -15,8 +16,14 @@ PROMPT = (Path(__file__).parent / "prompt.md").read_text("utf-8")
 
 OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"]
 DECISIONS = ["APPROVE", "HOLD", "DECLINE"]
-REASONS = ["ACCOUNT_TAKEOVER", "MULE_ACTIVITY", "SOCIAL_ENGINEERING_SCAM", "CARD_TESTING",
-           "DORMANT_REACTIVATION", "NONE"]
+REASONS = [
+    "ACCOUNT_TAKEOVER",
+    "MULE_ACTIVITY",
+    "SOCIAL_ENGINEERING_SCAM",
+    "CARD_TESTING",
+    "DORMANT_REACTIVATION",
+    "NONE",
+]
 
 _SCALAR = [{"type": "integer"}, {"type": "string"}, {"type": "boolean"}, {"type": "null"}]
 
@@ -27,16 +34,31 @@ def _obj(props):
 
 _COND = {"$ref": "#/$defs/cond"}
 SCHEMA = {
-    **_obj({"when": _COND, "decision": {"type": "string", "enum": DECISIONS},
-            "reason": {"type": "string", "enum": REASONS}, "freeze": {"type": "boolean"},
-            "stop": {"type": "boolean"}}),
-    "$defs": {"cond": {"anyOf": [
-        _obj({"fact": {"type": "string"}, "op": {"type": "string", "enum": OPS},
-              "value": {"anyOf": _SCALAR + [{"type": "array", "items": {"anyOf": _SCALAR}}]}}),
-        _obj({"all": {"type": "array", "items": _COND}}),
-        _obj({"any": {"type": "array", "items": _COND}}),
-        _obj({"not": _COND}),
-    ]}},
+    **_obj(
+        {
+            "when": _COND,
+            "decision": {"type": "string", "enum": DECISIONS},
+            "reason": {"type": "string", "enum": REASONS},
+            "freeze": {"type": "boolean"},
+            "stop": {"type": "boolean"},
+        }
+    ),
+    "$defs": {
+        "cond": {
+            "anyOf": [
+                _obj(
+                    {
+                        "fact": {"type": "string"},
+                        "op": {"type": "string", "enum": OPS},
+                        "value": {"anyOf": _SCALAR + [{"type": "array", "items": {"anyOf": _SCALAR}}]},
+                    }
+                ),
+                _obj({"all": {"type": "array", "items": _COND}}),
+                _obj({"any": {"type": "array", "items": _COND}}),
+                _obj({"not": _COND}),
+            ]
+        }
+    },
 }
 
 _client = None
@@ -47,6 +69,7 @@ def _openai():
     global _client
     if _client is None:
         from openai import AsyncOpenAI
+
         _client = AsyncOpenAI(max_retries=0)
     return _client
 
@@ -66,10 +89,15 @@ def to_rule(out: dict) -> dict:
     _check(out["when"])
     if out["decision"] not in DECISIONS or out["reason"] not in REASONS:
         raise ValueError("bad outcome")
-    return {"when": out["when"],
-            "then": {"decision": out["decision"], "reason": out["reason"],
-                     "freeze": bool(out["freeze"]) and out["decision"] == "DECLINE"},
-            "stop": bool(out["stop"])}
+    return {
+        "when": out["when"],
+        "then": {
+            "decision": out["decision"],
+            "reason": out["reason"],
+            "freeze": bool(out["freeze"]) and out["decision"] == "DECLINE",
+        },
+        "stop": bool(out["stop"]),
+    }
 
 
 async def _call(text: str) -> dict:

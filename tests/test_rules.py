@@ -19,6 +19,7 @@ def facts(event, history, available=None, fraud=()):
 
 # --- operators (RL §1.4) ---
 
+
 def test_missing_is_false_for_every_op_but_is_missing():
     for op, value in [("eq", 1), ("neq", 1), ("gt", 0), ("in", [1]), ("not_in", [1]), ("contains_any", [""])]:
         assert compare(None, op, value) is False
@@ -51,7 +52,12 @@ def test_empty_groups():
 
 
 def rule(rid, decision, reason, when, stop=False, freeze=False):
-    return {"id": rid, "when": when, "then": {"decision": decision, "reason": reason, "freeze": freeze}, "stop": stop}
+    return {
+        "id": rid,
+        "when": when,
+        "then": {"decision": decision, "reason": reason, "freeze": freeze},
+        "stop": stop,
+    }
 
 
 TRUE = {"all": []}
@@ -60,9 +66,13 @@ DEFAULT = {"decision": "APPROVE", "reason": "NONE"}
 
 def test_combination():
     assert run_rules([], DEFAULT, None)[:2] == ("APPROVE", ["NONE"])
-    rules = [rule("a", "HOLD", "MULE_ACTIVITY", TRUE), rule("b", "APPROVE", "NONE", TRUE),
-             rule("c", "DECLINE", "MULE_ACTIVITY", TRUE), rule("d", "HOLD", "CARD_TESTING", TRUE, stop=True),
-             rule("e", "DECLINE", "ACCOUNT_TAKEOVER", TRUE)]
+    rules = [
+        rule("a", "HOLD", "MULE_ACTIVITY", TRUE),
+        rule("b", "APPROVE", "NONE", TRUE),
+        rule("c", "DECLINE", "MULE_ACTIVITY", TRUE),
+        rule("d", "HOLD", "CARD_TESTING", TRUE, stop=True),
+        rule("e", "DECLINE", "ACCOUNT_TAKEOVER", TRUE),
+    ]
     decision, reasons, matched = run_rules(rules, DEFAULT, lambda n: None)
     assert decision == "DECLINE"
     assert reasons == ["MULE_ACTIVITY", "CARD_TESTING"]
@@ -76,15 +86,28 @@ NIGHT0_HISTORY = [EVENTS[s] for s in (1, 2, 3, 4, 5)]
 
 def test_night0_facts():
     f = facts(TRANSFER, NIGHT0_HISTORY)
-    assert {n: f.get(n) for n in ("f.mins_since_sim_swap", "counterparty.is_new", "f.out_count_10m",
-                                  "f.failed_logins_45m")} == {
-        "f.mins_since_sim_swap": 15, "counterparty.is_new": True, "f.out_count_10m": 0, "f.failed_logins_45m": 2}
+    assert {
+        n: f.get(n)
+        for n in ("f.mins_since_sim_swap", "counterparty.is_new", "f.out_count_10m", "f.failed_logins_45m")
+    } == {
+        "f.mins_since_sim_swap": 15,
+        "counterparty.is_new": True,
+        "f.out_count_10m": 0,
+        "f.failed_logins_45m": 2,
+    }
 
 
 def test_undefined_names_are_missing():
     f = facts(TRANSFER, NIGHT0_HISTORY)
-    for name in ("f.out_count_45m", "f.failed_logins_25m", "account.risk_score", "f.card_30m",
-                 "counterparty.first_seen_days", "event.merchant.category", "event.memo.x"):
+    for name in (
+        "f.out_count_45m",
+        "f.failed_logins_25m",
+        "account.risk_score",
+        "f.card_30m",
+        "counterparty.first_seen_days",
+        "event.merchant.category",
+        "event.memo.x",
+    ):
         assert f.get(name) is None, name
 
 
@@ -105,8 +128,14 @@ def test_builtins():
 
 
 def test_window_is_inclusive_and_current_rule():
-    out = lambda ts, amt: ev("TRANSFER", ts, account_id="A-113", amount=amt, device_id="D1",
-                             counterparty={"account_id": "X-1", "first_seen": None})
+    out = lambda ts, amt: ev(
+        "TRANSFER",
+        ts,
+        account_id="A-113",
+        amount=amt,
+        device_id="D1",
+        counterparty={"account_id": "X-1", "first_seen": None},
+    )
     history = [out("22:49:59", 100), out("22:50:00", 200), out("23:10:00", 300)]
     cur = out("23:20:00", 400)
     f = facts(cur, history)
@@ -129,10 +158,22 @@ def test_missing_key_gives_missing_not_zero():
 
 def test_cust_amt_skips_logins_and_cash_count_keys_on_customer():
     login = ev("LOGIN", "23:00:00", device_id="D1", geo="Dhaka", success=True)
-    tr = ev("TRANSFER", "23:05:00", account_id="A-113", amount=700, device_id="D1",
-            counterparty={"account_id": "X-1", "first_seen": None})
-    cur = ev("TRANSFER", "23:10:00", account_id="A-113", amount=1, device_id="D1",
-             counterparty={"account_id": "X-1", "first_seen": None})
+    tr = ev(
+        "TRANSFER",
+        "23:05:00",
+        account_id="A-113",
+        amount=700,
+        device_id="D1",
+        counterparty={"account_id": "X-1", "first_seen": None},
+    )
+    cur = ev(
+        "TRANSFER",
+        "23:10:00",
+        account_id="A-113",
+        amount=1,
+        device_id="D1",
+        counterparty={"account_id": "X-1", "first_seen": None},
+    )
     assert facts(cur, [login, tr]).get("f.cust_amt_60m") == 700
     other_acct = ev("MFS_CASHOUT", "23:00:00", account_id="A-999", amount=5, agent_id="G", geo="X")
     cash = ev("MFS_CASHOUT", "23:01:00", account_id="A-113", amount=5, agent_id="G", geo="X")
@@ -141,6 +182,10 @@ def test_cust_amt_skips_logins_and_cash_count_keys_on_customer():
 
 
 def test_facts_read_order():
-    when = {"all": [{"fact": "a", "op": "eq", "value": 1},
-                    {"any": [{"fact": "b", "op": "eq", "value": 1}, {"not": {"fact": "a", "op": "eq", "value": 2}}]}]}
+    when = {
+        "all": [
+            {"fact": "a", "op": "eq", "value": 1},
+            {"any": [{"fact": "b", "op": "eq", "value": 1}, {"not": {"fact": "a", "op": "eq", "value": 2}}]},
+        ]
+    }
     assert facts_read(when) == ["a", "b"]

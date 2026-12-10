@@ -1,4 +1,5 @@
 """Stateless request validation (PS §8.4). Session/account checks need state and live in night.py."""
+
 import json
 import re
 from datetime import datetime
@@ -47,7 +48,7 @@ TS = _ok_ts
 AMOUNT = lambda v: _int(v, 1)
 NONNEG = lambda v: _int(v, 0)
 SEQ = lambda v: _int(v, 1)
-enum = lambda *vals: (lambda v: isinstance(v, str) and v in vals)
+enum = lambda *vals: lambda v: isinstance(v, str) and v in vals
 
 CUSTOMER = {
     "id": STR,
@@ -75,12 +76,24 @@ TYPES = {
     "ANALYST_VERDICT": {"ref_seq": SEQ, "verdict": enum("FRAUD", "LEGIT")},
     "BENEFICIARY_ADD": {"customer": CUSTOMER, "beneficiary": PARTY},
     "BILL_PAY": {"customer": CUSTOMER, "account_id": STR, "amount": AMOUNT, "biller_category": STR},
-    "CARD_TXN": {"customer": CUSTOMER, "account_id": STR, "amount": AMOUNT, "card_id": STR,
-                 "merchant": MERCHANT, "entry_mode": enum("ONLINE", "POS")},
+    "CARD_TXN": {
+        "customer": CUSTOMER,
+        "account_id": STR,
+        "amount": AMOUNT,
+        "card_id": STR,
+        "merchant": MERCHANT,
+        "entry_mode": enum("ONLINE", "POS"),
+    },
     "DEVICE_CHANGE": {"customer": CUSTOMER, "old_device_id": STR, "new_device_id": STR},
     "LOGIN": {"customer": CUSTOMER, "device_id": STR, "geo": STR, "success": BOOL},
-    "MFS_CASHOUT": {"customer": CUSTOMER, "account_id": STR, "amount": AMOUNT, "agent_id": STR,
-                    "geo": STR, "memo": "optional_str"},
+    "MFS_CASHOUT": {
+        "customer": CUSTOMER,
+        "account_id": STR,
+        "amount": AMOUNT,
+        "agent_id": STR,
+        "geo": STR,
+        "memo": "optional_str",
+    },
     "PASSWORD_RESET": {"customer": CUSTOMER, "device_id": STR, "method": STR},
     "REMITTANCE_IN": {"customer": CUSTOMER, "account_id": STR, "amount": AMOUNT, "source_country": STR},
     "RULES_UPDATE": {"rules": "object"},
@@ -88,9 +101,16 @@ TYPES = {
     "SESSION_END": {},
     "SESSION_START": {"config": CONFIG},
     "SIM_SWAP": {"customer": CUSTOMER},
-    "TRANSFER": {"customer": CUSTOMER, "account_id": STR, "amount": AMOUNT,
-                 "rail": enum("NPSB", "BEFTN", "RTGS", "INTERNAL"), "device_id": STR, "geo": STR,
-                 "counterparty": COUNTERPARTY, "memo": "optional_str"},
+    "TRANSFER": {
+        "customer": CUSTOMER,
+        "account_id": STR,
+        "amount": AMOUNT,
+        "rail": enum("NPSB", "BEFTN", "RTGS", "INTERNAL"),
+        "device_id": STR,
+        "geo": STR,
+        "counterparty": COUNTERPARTY,
+        "memo": "optional_str",
+    },
 }
 ENVELOPE = {"session_id": STR, "seq": SEQ, "ts": TS, "received_at": TS}
 

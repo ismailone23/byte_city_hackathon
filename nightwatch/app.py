@@ -1,4 +1,5 @@
 """HTTP surface. Run with exactly one worker: all state is in this process's memory."""
+
 import contextlib
 import logging
 
@@ -10,8 +11,10 @@ from nightwatch.sequencer import Registry
 from nightwatch.validation import ApiError
 
 logging.basicConfig(level=logging.INFO)
-WARMUP_RULE = ("If the customer's SIM was swapped 60 minutes ago or less, hold it for the analysts as an "
-               "account takeover, and keep checking the rest.")
+WARMUP_RULE = (
+    "If the customer's SIM was swapped 60 minutes ago or less, hold it for the analysts as an "
+    "account takeover, and keep checking the rest."
+)
 
 
 @contextlib.asynccontextmanager

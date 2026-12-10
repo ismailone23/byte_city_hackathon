@@ -4,6 +4,7 @@ Usage: python -m scripts.replay_night http://localhost:8000 [problem_set/Night_W
 Out-of-order waves are sent concurrently in the order the file lists them. A fresh session id is
 used per run so the same file can be replayed against a long-running server.
 """
+
 import asyncio
 import json
 import sys
@@ -23,6 +24,7 @@ async def main(base, path):
     waves = {s: w["order"] for w in night.get("waves", []) for s in w["order"]}
     failures, sent = 0, set()
     async with httpx.AsyncClient(base_url=base, timeout=10) as client:
+
         async def send(d):
             t0 = time.monotonic()
             r = await client.post("/decide", json={**d["event"], "session_id": sid})
@@ -44,8 +46,10 @@ async def main(base, path):
                 if r.status_code != d2["status"]:
                     diffs.insert(0, f"status {r.status_code}!={d2['status']}")
                 failures += bool(diffs)
-                print(f"seq {d2['event']['seq']:>3} {d2['event']['type']:<15} {dt*1000:6.0f} ms",
-                      "OK" if not diffs else f"DIFF {diffs}\n    want {d2['body']}\n    got  {got}")
+                print(
+                    f"seq {d2['event']['seq']:>3} {d2['event']['type']:<15} {dt * 1000:6.0f} ms",
+                    "OK" if not diffs else f"DIFF {diffs}\n    want {d2['body']}\n    got  {got}",
+                )
     print(f"{len(deliveries) - failures}/{len(deliveries)} deliveries match")
     return failures
 

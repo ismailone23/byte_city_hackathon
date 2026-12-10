@@ -2,6 +2,7 @@
 
 Every lookup returns None for missing. Anything not in the keyword table is missing (RL §1.6).
 """
+
 import json
 from datetime import date, datetime
 
@@ -47,10 +48,17 @@ FEATURES = {
     "f.cash_count_60m": _f(("MFS_CASHOUT",), "customer.id", 60, "count"),
     "f.cash_max_45m": _f(("MFS_CASHOUT",), "account_id", 45, ("max", "amount")),
     "f.cashouts_10m": _f(("MFS_CASHOUT",), "account_id", 10, "count"),
-    "f.cp_senders_30m": _f(("TRANSFER",), "counterparty.account_id", 30, ("distinct", "account_id"), cur=True),
+    "f.cp_senders_30m": _f(
+        ("TRANSFER",), "counterparty.account_id", 30, ("distinct", "account_id"), cur=True
+    ),
     "f.cust_amt_60m": _f(("TRANSFER", "LOGIN"), "customer.id", 60, _amount),
-    "f.dev_big_60m": _f(("TRANSFER", "MFS_CASHOUT"), "device_id", 60, "count",
-                        where=lambda e: isinstance(e.get("amount"), int) and e["amount"] >= 10000),
+    "f.dev_big_60m": _f(
+        ("TRANSFER", "MFS_CASHOUT"),
+        "device_id",
+        60,
+        "count",
+        where=lambda e: isinstance(e.get("amount"), int) and e["amount"] >= 10000,
+    ),
     "f.dev_fail_30m": _f(("LOGIN",), "device_id", 30, "count", where=_failed),
     "f.dev_people_60m": _f(("LOGIN", "TRANSFER"), "device_id", 60, ("distinct", "customer.id")),
     "f.devices_60m": _f(("LOGIN",), "customer.id", 60, ("distinct", "device_id")),
@@ -66,14 +74,22 @@ FEATURES = {
     "f.mins_since_sim_swap": _f(("SIM_SWAP",), "customer.id", None, "since"),
     "f.new_device": _f(("DEVICE_CHANGE",), "customer.id", None, ("latest", "new_device_id")),
     "f.out_cnt_60m": _f(OUT, "account_id", 60, "count"),
-    "f.out_new_sum_90m": _f(("TRANSFER",), "account_id", 90, _amount,
-                            where=lambda e: path(e, "counterparty.first_seen") is None),
+    "f.out_new_sum_90m": _f(
+        ("TRANSFER",), "account_id", 90, _amount, where=lambda e: path(e, "counterparty.first_seen") is None
+    ),
     "f.out_sum_30m_inc": _f(OUT, "account_id", 30, _amount, cur=True),
     "f.payers_60m": _f(("TRANSFER",), "counterparty.account_id", 60, ("distinct", "account_id")),
     "f.senders_15m": _f(("TRANSFER",), "counterparty.account_id", 15, ("distinct", "account_id"), cur=True),
-    "f.senders_to_cp_60m": _f(("TRANSFER",), "counterparty.account_id", 60, ("distinct", "account_id"), cur=True),
-    "f.small_card_10m": _f(("CARD_TXN",), "card_id", 10, "count",
-                           where=lambda e: isinstance(e.get("amount"), int) and e["amount"] <= 100),
+    "f.senders_to_cp_60m": _f(
+        ("TRANSFER",), "counterparty.account_id", 60, ("distinct", "account_id"), cur=True
+    ),
+    "f.small_card_10m": _f(
+        ("CARD_TXN",),
+        "card_id",
+        10,
+        "count",
+        where=lambda e: isinstance(e.get("amount"), int) and e["amount"] <= 100,
+    ),
     "f.tr_max_60m": _f(("TRANSFER",), "account_id", 60, ("max", "amount")),
 }
 for _n in (20, 30, 45, 60):
@@ -92,7 +108,8 @@ def feature(spec, event, history):
     now = _ts(event)
     pool = list(history) + ([event] if spec["cur"] else [])
     rows = [
-        e for e in pool
+        e
+        for e in pool
         if e["type"] in spec["types"]
         and _same_key(path(e, spec["key"]), key)
         and (spec["window"] is None or (now - _ts(e)).total_seconds() <= spec["window"] * 60)
@@ -138,7 +155,7 @@ class Facts:
     def _compute(self, name):
         ev = self.event
         if name.startswith("event."):
-            return path(ev, name[len("event."):])
+            return path(ev, name[len("event.") :])
         if name in FEATURES:
             return feature(FEATURES[name], ev, self.history)
         money_out = ev["type"] in OUT
@@ -148,7 +165,9 @@ class Facts:
         if name == "txn.hour":
             return _ts(ev).hour if money_out else None
         if name == "txn.geo_is_home":
-            return ev["geo"] == ev["customer"]["home_geo"] if ev["type"] in ("TRANSFER", "MFS_CASHOUT") else None
+            return (
+                ev["geo"] == ev["customer"]["home_geo"] if ev["type"] in ("TRANSFER", "MFS_CASHOUT") else None
+            )
         if name == "txn.amount_pct_of_monthly_avg":
             return ev["amount"] * 100 // max(1, ev["customer"]["avg_monthly_out"]) if money_out else None
         if not transfer:
@@ -163,9 +182,12 @@ class Facts:
         if name == "counterparty.confirmed_fraud":
             return cp["account_id"] in self.fraud_payees
         if name == "counterparty.mins_since_beneficiary_add":
-            adds = [e for e in self.history
-                    if e["type"] == "BENEFICIARY_ADD"
-                    and e["customer"]["id"] == ev["customer"]["id"]
-                    and e["beneficiary"]["account_id"] == cp["account_id"]]
+            adds = [
+                e
+                for e in self.history
+                if e["type"] == "BENEFICIARY_ADD"
+                and e["customer"]["id"] == ev["customer"]["id"]
+                and e["beneficiary"]["account_id"] == cp["account_id"]
+            ]
             return _minutes(ev, adds[-1]) if adds else None
         return None

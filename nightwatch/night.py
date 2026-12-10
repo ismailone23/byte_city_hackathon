@@ -1,5 +1,6 @@
 """One night's bank state and the decision pipeline (PS §9–10). Pure and synchronous: ordering,
 duplicates and rule compilation are handled by the sequencer, which calls `process` in seq order."""
+
 from nightwatch.facts import Facts
 from nightwatch.rules import facts_read, run_rules
 from nightwatch.validation import MONEY_IN, MONEY_OUT, ApiError
@@ -9,14 +10,18 @@ ACK = {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "action
 
 def build_ruleset(ruleset, compiled):
     """ruleset: the raw JSON ruleset; compiled: {rule id: compiled rule} or None if compilation failed."""
-    enabled = sorted((r for r in ruleset.get("rules", []) if r.get("enabled")),
-                     key=lambda r: (r["priority"], r["id"]))
+    enabled = sorted(
+        (r for r in ruleset.get("rules", []) if r.get("enabled")), key=lambda r: (r["priority"], r["id"])
+    )
     rules = [] if compiled is None else [{**compiled[r["id"]], "id": r["id"]} for r in enabled]
     reads = []
     for r in rules:
         facts_read(r["when"], reads)
-    return {"default": ruleset["default"], "rules": rules,
-            "facts": [n for n in reads if not n.startswith("event.")]}
+    return {
+        "default": ruleset["default"],
+        "rules": rules,
+        "facts": [n for n in reads if not n.startswith("event.")],
+    }
 
 
 class Night:
@@ -80,7 +85,9 @@ class Night:
         if decision == "HOLD" and self.holds_used.get(hour, 0) >= self.config["hold_capacity_per_hour"]:
             decision, reasons = "APPROVE", ["HOLD_CAPACITY_EXCEEDED"]
         actions = []
-        if decision == "DECLINE" and any(r["then"]["decision"] == "DECLINE" and r["then"]["freeze"] for r in matched):
+        if decision == "DECLINE" and any(
+            r["then"]["decision"] == "DECLINE" and r["then"]["freeze"] for r in matched
+        ):
             actions = [{"type": "FREEZE", "account_id": acct}]
             self.frozen.add(acct)
 
@@ -108,8 +115,13 @@ class Night:
                 self.fraud_payees.add(ref["counterparty"]["account_id"])
 
     def _body(self, event, decision, reasons, matched, actions, facts):
-        body = {"decision": decision, "reason_codes": reasons, "matched_rules": matched, "actions": actions,
-                "balance_after": self.available[event["account_id"]]}
+        body = {
+            "decision": decision,
+            "reason_codes": reasons,
+            "matched_rules": matched,
+            "actions": actions,
+            "balance_after": self.available[event["account_id"]],
+        }
         if facts is not None:
             body["facts"] = facts
         shown = ", ".join(f"{k}={_show(v)}" for k, v in (facts or {}).items()) or "none"

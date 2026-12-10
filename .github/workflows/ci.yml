@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  test:  # deploy/deploy.sh only ships commits where this job succeeded
+  test: # deploy/deploy.sh only ships commits where this job succeeded
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,5 +14,6 @@ jobs:
           python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: ruff format --check .
       - run: python -m pytest -q
       - run: docker build -t nightwatch .

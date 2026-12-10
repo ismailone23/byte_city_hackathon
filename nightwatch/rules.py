@@ -1,4 +1,5 @@
 """Condition evaluation (RL §1.3–1.4) and the combination of matched rules."""
+
 import unicodedata
 
 MISSING = None  # missing and null are the same thing to every operator (RL §1.4)

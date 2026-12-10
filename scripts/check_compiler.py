@@ -2,6 +2,7 @@
 
 Usage: python -m scripts.check_compiler [--nights N]   (N parallel copies to measure cold-cache load)
 """
+
 import asyncio
 import json
 import sys
@@ -12,9 +13,16 @@ from nightwatch import compiler
 from nightwatch.facts import FEATURES
 
 ROOT = Path(__file__).parent.parent
-KNOWN = set(FEATURES) | {"account.balance", "txn.hour", "txn.geo_is_home", "txn.amount_pct_of_monthly_avg",
-                         "counterparty.is_new", "counterparty.first_seen_days", "counterparty.confirmed_fraud",
-                         "counterparty.mins_since_beneficiary_add"}
+KNOWN = set(FEATURES) | {
+    "account.balance",
+    "txn.hour",
+    "txn.geo_is_home",
+    "txn.amount_pct_of_monthly_avg",
+    "counterparty.is_new",
+    "counterparty.first_seen_days",
+    "counterparty.confirmed_fraud",
+    "counterparty.mins_since_beneficiary_add",
+}
 
 
 def strip_type(cond):
@@ -31,8 +39,12 @@ def strip_type(cond):
 def ok(case, got):
     exp = case["expect"]
     if case.get("expect_fact_not_in_table"):
-        return got["when"]["fact"] not in KNOWN and {**got["when"], "fact": "*"} == exp["when"] \
-            and got["then"] == exp["then"] and got["stop"] == exp["stop"]
+        return (
+            got["when"]["fact"] not in KNOWN
+            and {**got["when"], "fact": "*"} == exp["when"]
+            and got["then"] == exp["then"]
+            and got["stop"] == exp["stop"]
+        )
     if case.get("event_type_optional"):
         got, exp = {**got, "when": strip_type(got["when"])}, {**exp, "when": strip_type(exp["when"])}
     return got == exp
@@ -54,10 +66,14 @@ async def main(nights):
         good = not isinstance(got, Exception) and ok(case, got)
         passed += good
         if not good:
-            print("FAIL:", case["text"][:90], "\n  got:", got if isinstance(got, Exception) else json.dumps(got))
+            print(
+                "FAIL:", case["text"][:90], "\n  got:", got if isinstance(got, Exception) else json.dumps(got)
+            )
     errors = sum(isinstance(r, Exception) for r in rest)
-    print(f"held-out: {passed}/{len(cases)} | {nights} nights x {len(cases)} rules in {elapsed:.1f}s, "
-          f"{errors} errors in extra nights")
+    print(
+        f"held-out: {passed}/{len(cases)} | {nights} nights x {len(cases)} rules in {elapsed:.1f}s, "
+        f"{errors} errors in extra nights"
+    )
     got = await compiler.start_ruleset({"rules": r2})
     print("night0 R-2:", json.dumps(got))
 
