@@ -199,18 +199,18 @@ python -m scripts.check_compiler --nights 3                           # how well
 
 ## Documents
 
-- `problem_set/`: the official problem statement, rule language and sample night. These win over everything else.
-- `NIGHT_WATCH_SPEC.md`: our summary of the rules.
-- `docs/night-watch-prd.md`: our plan, and how we decided each unclear point.
+- `problem_set/Night_Watch_Night_0.json`: the organizers' sample night, used by the tests.
+- The official problem statement and rule language come from the organizers. Comments in the code cite them as
+  `PS §n` (Problem Statement) and `RL §n` (Rule Language).
 
 ## Credits
 
-| What                     | Used for                                                                                       |
-| ------------------------ | ---------------------------------------------------------------------------------------------- |
-| OpenAI API, `gpt-6-luna` | Reading the English rules, at run time                                                         |
-| Claude (Claude Code)     | Helped write code, tests and documentation during the hackathon                                |
-| FastAPI, Uvicorn         | Web server                                                                                     |
-| OpenAI Python SDK        | Calling the OpenAI API                                                                         |
-| httpx, pytest, Ruff      | Test client, tests and code formatting                                                         |
-| Docker, GitHub Actions   | Packaging, and running the tests on every push                                                 |
-| Organizers' materials    | Problem statement, rule language and the sample night (`problem_set/`), used to build and test |
+| What                     | Used for                                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| OpenAI API, `gpt-6-luna` | Reading the English rules, at run time                                                                                 |
+| Claude (Claude Code)     | Helped write code, tests and documentation during the hackathon                                                        |
+| FastAPI, Uvicorn         | Web server                                                                                                             |
+| OpenAI Python SDK        | Calling the OpenAI API                                                                                                 |
+| httpx, pytest, Ruff      | Test client, tests and code formatting                                                                                 |
+| Docker, GitHub Actions   | Packaging, and running the tests on every push                                                                         |
+| Organizers' materials    | Problem statement, rule language and the sample night (`problem_set/Night_Watch_Night_0.json`), used to build and test |
