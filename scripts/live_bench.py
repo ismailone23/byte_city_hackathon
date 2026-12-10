@@ -224,7 +224,7 @@ async def main(base, nights, seed):
     )  # full diffs, per night
     allt = [t for _, times, _ in results for t, _ in times]
     print(
-        f"revision {rev.get('revision', '?')[:7]} | {nights} nights x 12 uncached rules | {total} requests in "
+        f"revision {rev.get('revision', '?')[:7]} | {nights} nights x {len(evs[0]['config']['rules']['rules'])} uncached rules | {total} requests in "
         f"{wall:.1f}s | max latency {max(allt):.2f}s | {total - bad}/{total} match"
     )
     return bad
