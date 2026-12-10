@@ -126,3 +126,10 @@ def test_suspect_first_then_clean_wins(monkeypatch):
         monkeypatch, [(0.01, compiler.Suspect({"rule": 1}, "why")), (0.01, {"rule": 2})]
     )
     assert (got, n) == ({"rule": 2}, 2)
+
+
+def test_retry_after_parses_openai_hint():
+    assert compiler._retry_after("Please try again in 53ms.") == pytest.approx(0.103)
+    assert compiler._retry_after("Please try again in 1.2s.") == pytest.approx(1.25)
+    assert compiler._retry_after("Please try again in 30s.") == 2.0
+    assert compiler._retry_after("no hint") == 0.5

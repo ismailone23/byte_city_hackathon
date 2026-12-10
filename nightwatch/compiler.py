@@ -105,14 +105,36 @@ def to_rule(out: dict) -> dict:
     }
 
 
+def _retry_after(err) -> float:
+    """Seconds to wait on a 429: OpenAI says e.g. 'try again in 53ms' or 'in 1.2s'."""
+    m = re.search(r"try again in (\d+(?:\.\d+)?)(ms|s)", str(err))
+    if not m:
+        return 0.5
+    return min(2.0, float(m.group(1)) / (1000 if m.group(2) == "ms" else 1) + 0.05)
+
+
 async def _call(text: str) -> dict:
-    resp = await _openai().responses.create(
-        model=MODEL,
-        instructions=PROMPT,
-        input=f"Rule text:\n{text}",
-        reasoning={"effort": EFFORT},
-        text={"format": {"type": "json_schema", "name": "compiled_rule", "strict": True, "schema": SCHEMA}},
-    )
+    from openai import RateLimitError
+
+    while True:  # a 429 is "wait a moment", not a failure; the caller's budget bounds the loop
+        try:
+            resp = await _openai().responses.create(
+                model=MODEL,
+                instructions=PROMPT,
+                input=f"Rule text:\n{text}",
+                reasoning={"effort": EFFORT},
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "compiled_rule",
+                        "strict": True,
+                        "schema": SCHEMA,
+                    }
+                },
+            )
+            break
+        except RateLimitError as e:
+            await asyncio.sleep(_retry_after(e))
     rule = to_rule(json.loads(resp.output_text))
     problem = suspect(text, rule["when"])
     if problem:
