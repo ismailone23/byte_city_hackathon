@@ -203,7 +203,7 @@ def test_transient_errors_are_retried_bounded_and_quota_is_not(monkeypatch):
     import httpx
     from openai import InternalServerError, RateLimitError
 
-    req = httpx.Request("POST", "https://codex.example/v1/responses")
+    req = httpx.Request("POST", "https://api.openai.com/v1/responses")
 
     def err(cls, status, msg):
         return cls(msg, response=httpx.Response(status, request=req), body=None)
