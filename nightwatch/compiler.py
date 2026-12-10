@@ -15,7 +15,7 @@ from nightwatch.rules import facts_read
 
 MODEL = os.environ.get("NW_MODEL", "gpt-5.4-mini")
 EFFORT = os.environ.get("NW_REASONING_EFFORT", "none")
-HEDGE_S = float(os.environ.get("NW_HEDGE_S", "2.5"))
+HEDGE_S = float(os.environ.get("NW_HEDGE_S", "4"))  # a 2nd paid call only for the slow tail
 COMPILE_BUDGET_S = float(os.environ.get("NW_COMPILE_BUDGET_S", "10"))
 PROMPT = (Path(__file__).parent / "prompt.md").read_text("utf-8")
 
