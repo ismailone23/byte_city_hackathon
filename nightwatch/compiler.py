@@ -299,6 +299,10 @@ _CURRENT = re.compile(r"\b(including|includes|counting)\b[^.;]{0,40}\bthis\b|\bt
 _NOT_CURRENT = re.compile(r"\b(not count\w*|not includ\w*|exclud\w*|without count\w*)\b", re.I)
 
 
+# Wording that only one fact can express; a translation without it has dropped that clause.
+_REQUIRED = [
+    (re.compile(r"percent of .{0,40}average monthly", re.IGNORECASE), "txn.amount_pct_of_monthly_avg")
+]
 _CLAUSE_END = re.compile(r"\.(?:\s|$)|;|, and |, or | and the | or the | and this | and it ")
 
 
@@ -316,7 +320,11 @@ def suspect(text: str, when: dict) -> str | None:
     """Catch the model's known slips: a near-duplicate feature with the wrong window, or a twin that is
     wrong about whether the current event counts. The desk always says windows in digits (RL §1.7), so
     the current-event wording is judged in the clause that names the feature's window."""
-    for name in (n for n in facts_read(when) if n in FEATURES):
+    read = facts_read(when)
+    for pattern, fact in _REQUIRED:
+        if pattern.search(text) and fact not in read:
+            return f"the text needs {fact}"
+    for name in (n for n in read if n in FEATURES):
         spec = FEATURES[name]
         if spec["window"] is not None and not re.search(rf"(?<!\d){spec['window']}(?!\d)", text):
             return f"{name}: window {spec['window']} is not in the text"

@@ -258,3 +258,14 @@ def test_transient_errors_are_retried_bounded_and_quota_is_not(monkeypatch):
 
 async def _noop():
     return None
+
+
+def test_suspect_catches_a_dropped_percent_of_monthly_average_clause():
+    text = (
+        "If the account has been inactive for 180 days or more before tonight and the amount is at least 300 "
+        "percent of the customer's average monthly outgoing payments, decline it as a dormant reactivation."
+    )
+    days = {"fact": "event.customer.last_active_days", "op": "gte", "value": 180}
+    pct = {"fact": "txn.amount_pct_of_monthly_avg", "op": "gte", "value": 300}
+    assert compiler.suspect(text, {"all": [days, pct]}) is None
+    assert compiler.suspect(text, days)
