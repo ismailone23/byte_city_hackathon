@@ -58,21 +58,21 @@ async def main(nights):
     # cold cache under load: every "night" asks for every text at once (the cache dedupes in-process,
     # so use distinct whitespace per night to force real calls)
     tasks = [[compiler.compile_text(c["text"] + " " * n) for c in cases] for n in range(nights)]
-    first = await asyncio.gather(*tasks[0], return_exceptions=True)
-    rest = await asyncio.gather(*(t for ts in tasks[1:] for t in ts), return_exceptions=True)
+    results = await asyncio.gather(*(t for ts in tasks for t in ts), return_exceptions=True)
     elapsed = time.monotonic() - t0
-    passed = 0
-    for case, got in zip(cases, first):
+    passed, wrong = 0, {}
+    for i, got in enumerate(results):
+        case = cases[i % len(cases)]
         good = not isinstance(got, Exception) and ok(case, got)
         passed += good
         if not good:
-            print(
-                "FAIL:", case["text"][:90], "\n  got:", got if isinstance(got, Exception) else json.dumps(got)
+            wrong.setdefault(case["text"][:80], []).append(
+                repr(got) if isinstance(got, Exception) else json.dumps(got)
             )
-    errors = sum(isinstance(r, Exception) for r in rest)
+    for text, gots in wrong.items():
+        print(f"FAIL x{len(gots)}: {text}\n  got: {gots[0][:300]}")
     print(
-        f"held-out: {passed}/{len(cases)} | {nights} nights x {len(cases)} rules in {elapsed:.1f}s, "
-        f"{errors} errors in extra nights"
+        f"held-out: {passed}/{len(results)} correct | {nights} rounds x {len(cases)} rules in {elapsed:.1f}s"
     )
     got = await compiler.start_ruleset({"rules": r2})
     print("night0 R-2:", json.dumps(got))
