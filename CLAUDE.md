@@ -4,7 +4,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-Entry for the RUET CSE Fest 2K27 "Byte City" AI Hackathon, Mission 01 "Night Watch": a bank fraud-decision HTTPS service. No service code exists yet. The language and framework are still open, so add build, run and test commands here once they're chosen.
+Entry for the RUET CSE Fest 2K27 "Byte City" AI Hackathon, Mission 01 "Night Watch": a bank fraud-decision HTTPS service. Python 3.13 + FastAPI, one uvicorn worker, all state in memory. Rules are compiled from English by GPT-5.4 mini (`OPENAI_API_KEY`). The plan and every decision on ambiguous spec points is in `docs/night-watch-prd.md`.
+
+## Commands
+
+- Setup: `python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt -r requirements-dev.txt`. Use the venv: the global Python has a broken logfire pytest plugin.
+- Tests (LLM faked): `.venv/Scripts/python -m pytest -q`; one test: `... -m pytest -q tests/test_sequencer.py -k gap`.
+- Run: `.venv/Scripts/python -m uvicorn nightwatch.app:app --port 8000 --workers 1`. **Never more than one worker or instance.**
+- Live checks (need the key): `python -m scripts.check_compiler --nights 3` (held-out rules in `tests/compiler_cases.json` + cold-cache latency), `python -m scripts.replay_night <base-url>` (Night 0, diffs graded fields).
+
+Request flow: `app.py` → `sequencer.py` (parse via `validation.py`, per-session seq order, gaps, duplicates, deadline; compiles rules on arrival via `compiler.py`) → `night.py` (ledger + pipeline) → `rules.py` (evaluate, combine) + `facts.py` (built-ins, table-driven features).
 
 - `NIGHT_WATCH_SPEC.md` is the working spec: a merged restatement of the PDFs, plus our own checklist in §13. Read it before changing behaviour. It cites sections as §N, and this file uses the same numbers.
 - `problem_set/` holds the source material: `Night_Watch_Problem_Statement.pdf`, `Night_Watch_Rule_Language.pdf` and `Night_Watch_Night_0.json`. **Where the spec file and the PDFs disagree, the PDFs win.**

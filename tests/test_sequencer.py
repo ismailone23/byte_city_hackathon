@@ -148,3 +148,30 @@ def test_money_event_past_deadline_has_no_money_effect(monkeypatch):
 
     late, balance = run(go)
     assert late[0] == 503 and balance == 80000
+
+
+def test_release_gate_concurrent_nights_cold_compile_behind_gap(monkeypatch):
+    """Gate item 4: a cold-cache RULES_UPDATE stuck behind a missing seq while money events queue,
+    in 5 nights at once. Every answer must come well inside 8 s."""
+    async def slow(text):
+        await asyncio.sleep(2.0)  # cold compile
+        return BY_TEXT[text]
+
+    monkeypatch.setattr(compiler, "_call", slow)
+
+    async def night(c, sid):
+        t0 = asyncio.get_running_loop().time()
+        await post(c, session(sid))
+        update = {**of(sid, EVENTS[5]), "seq": 3}
+        burst = [of(sid, transfer(s, f"23:{10 + s}:00", 100)) for s in range(4, 34)]  # rush of 30
+        results = await asyncio.gather(post(c, update), *(post(c, e) for e in burst))  # seq 2 never comes
+        return asyncio.get_running_loop().time() - t0, results
+
+    async def go(c):
+        return await asyncio.gather(*(night(c, f"S-load-{i}") for i in range(5)))
+
+    for elapsed, results in run(go):
+        assert elapsed < 7.0
+        assert results[0] == (200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []})
+        assert all(status == 200 for status, _ in results)
+        assert results[-1][1]["balance_after"] == 80000 - 30 * 100
