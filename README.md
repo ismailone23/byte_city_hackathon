@@ -28,6 +28,95 @@ Everything the problem asks for runs on the live service:
 - many nights at the same time, each kept separate
 - every answer within 8 seconds
 
+## Routes
+
+Base URL: `https://nightwatch.gotiq.co`
+
+| Method | Route     | What it does                                                |
+| ------ | --------- | ----------------------------------------------------------- |
+| GET    | `/health` | Says the service is up: `{"status":"ok"}`                   |
+| POST   | `/decide` | Takes one event of a night as JSON and returns its decision |
+
+Every event type (night start, rule update, login, transfer, card payment, analyst verdict and so on) goes to
+`/decide`; the event's `type` field says which one it is. The first event of a night is always its start, which
+carries the accounts and the rules.
+
+### Example: a transfer (from the organizers' sample night)
+
+Request, `POST /decide`:
+
+```json
+{
+  "session_id": "S-014",
+  "seq": 6,
+  "type": "TRANSFER",
+  "ts": "2026-12-10T23:20:00+06:00",
+  "received_at": "2026-12-10T23:20:03+06:00",
+  "customer": {
+    "id": "C-113",
+    "segment": "SALARIED",
+    "age_band": "26-35",
+    "account_age_days": 1460,
+    "last_active_days": 1,
+    "avg_monthly_out": 30000,
+    "home_geo": "Rajshahi"
+  },
+  "account_id": "A-113",
+  "amount": 15000,
+  "rail": "NPSB",
+  "device_id": "D-ff02",
+  "geo": "Dhaka",
+  "counterparty": {
+    "account_id": "X-771",
+    "bank": "Eastern Bank",
+    "name": "Rakib Traders",
+    "first_seen": null
+  },
+  "memo": "invest bonus"
+}
+```
+
+Response, `200`:
+
+```json
+{
+  "decision": "HOLD",
+  "reason_codes": ["ACCOUNT_TAKEOVER"],
+  "matched_rules": ["R-ATO-03"],
+  "actions": [],
+  "balance_after": 65000,
+  "facts": {
+    "f.mins_since_sim_swap": 15,
+    "counterparty.is_new": true,
+    "f.out_count_10m": 0,
+    "f.failed_logins_45m": 2
+  },
+  "explanation": "HOLD by R-ATO-03 (ACCOUNT_TAKEOVER); facts: f.mins_since_sim_swap=15, counterparty.is_new=true, f.out_count_10m=0, f.failed_logins_45m=2."
+}
+```
+
+- `decision`: `APPROVE`, `HOLD` or `DECLINE` for payments, and `ACK` for events that move no money.
+- `reason_codes` and `matched_rules`: why, and which rules matched.
+- `actions`: `[{"type": "FREEZE", ...}]` when the account gets frozen, otherwise empty.
+- `balance_after`: the account's spendable balance after this event.
+- `facts`: the values the rules looked at.
+
+### Answers other than 200
+
+| Status | Body                              | When                                                                 |
+| ------ | --------------------------------- | -------------------------------------------------------------------- |
+| 400    | `{"error": "MALFORMED_JSON"}`     | The body isn't a JSON object                                         |
+| 400    | `{"error": "MISSING_FIELD"}`      | A required field is missing or null                                  |
+| 400    | `{"error": "INVALID_FIELD"}`      | A field has the wrong type or an impossible value                    |
+| 400    | `{"error": "UNKNOWN_TYPE"}`       | `type` isn't a known event type                                      |
+| 400    | `{"error": "UNKNOWN_SESSION"}`    | The night hasn't been started                                        |
+| 400    | `{"error": "UNKNOWN_ACCOUNT"}`    | The account isn't one of the night's accounts                        |
+| 409    | `{"error": "PAYLOAD_MISMATCH"}`   | An event number already used arrives with different contents         |
+| 409    | `{"error": "STALE_SEQ"}`          | The event arrives after the night already moved past it              |
+| 422    | `{"error": "COMPILATION_FAILED"}` | The English rules couldn't be read (night start or rule update only) |
+
+A rejected event (400) changes nothing, so the same event number can still be sent correctly later.
+
 ## How it works
 
 ```
